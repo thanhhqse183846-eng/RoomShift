@@ -1,0 +1,263 @@
+import { DatabaseSync } from "node:sqlite";
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+
+export function hashPassword(password: string): string {
+  return crypto.createHash("sha256").update(`roomshift:${password}`).digest("hex");
+}
+
+export function initSchema(db: DatabaseSync): void {
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA foreign_keys = ON;
+    PRAGMA busy_timeout = 5000;
+
+    CREATE TABLE IF NOT EXISTS users (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      email TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      role TEXT NOT NULL CHECK (role IN ('LECTURER', 'COORDINATOR', 'STUDENT'))
+    );
+
+    CREATE TABLE IF NOT EXISTS campuses (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      address TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS rooms (
+      id TEXT PRIMARY KEY,
+      code TEXT NOT NULL,
+      campus_id TEXT NOT NULL REFERENCES campuses(id),
+      building TEXT NOT NULL,
+      floor TEXT NOT NULL,
+      capacity INTEGER NOT NULL CHECK (capacity > 0),
+      is_active INTEGER NOT NULL DEFAULT 1
+    );
+
+    CREATE TABLE IF NOT EXISTS room_features (
+      id TEXT PRIMARY KEY,
+      room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+      feature_code TEXT NOT NULL,
+      feature_label TEXT NOT NULL,
+      UNIQUE (room_id, feature_code)
+    );
+
+    CREATE TABLE IF NOT EXISTS classes (
+      id TEXT PRIMARY KEY,
+      code TEXT NOT NULL UNIQUE,
+      name TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS enrollments (
+      id TEXT PRIMARY KEY,
+      class_id TEXT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+      student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      UNIQUE (class_id, student_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS sessions (
+      id TEXT PRIMARY KEY,
+      class_id TEXT NOT NULL REFERENCES classes(id),
+      lecturer_id TEXT NOT NULL REFERENCES users(id),
+      room_id TEXT NOT NULL REFERENCES rooms(id),
+      start_time TEXT NOT NULL,
+      end_time TEXT NOT NULL,
+      version INTEGER NOT NULL DEFAULT 1
+    );
+
+    CREATE TABLE IF NOT EXISTS change_requests (
+      id TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL REFERENCES sessions(id),
+      requester_id TEXT NOT NULL REFERENCES users(id),
+      reason TEXT NOT NULL,
+      student_count INTEGER NOT NULL CHECK (student_count > 0),
+      required_features_json TEXT NOT NULL DEFAULT '[]',
+      status TEXT NOT NULL CHECK (status IN ('PENDING', 'NEEDS_REVISION', 'APPROVED')),
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      version INTEGER NOT NULL DEFAULT 1
+    );
+
+    CREATE TABLE IF NOT EXISTS request_events (
+      id TEXT PRIMARY KEY,
+      request_id TEXT NOT NULL REFERENCES change_requests(id) ON DELETE CASCADE,
+      actor_id TEXT NOT NULL REFERENCES users(id),
+      action TEXT NOT NULL,
+      comment TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS room_changes (
+      id TEXT PRIMARY KEY,
+      request_id TEXT NOT NULL UNIQUE REFERENCES change_requests(id),
+      session_id TEXT NOT NULL REFERENCES sessions(id),
+      old_room_id TEXT NOT NULL REFERENCES rooms(id),
+      new_room_id TEXT NOT NULL REFERENCES rooms(id),
+      approved_by TEXT NOT NULL REFERENCES users(id),
+      applied_at TEXT NOT NULL,
+      start_time TEXT NOT NULL,
+      end_time TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS notifications (
+      id TEXT PRIMARY KEY,
+      room_change_id TEXT NOT NULL REFERENCES room_changes(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      message TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      read_at TEXT,
+      UNIQUE (room_change_id, user_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS outbox (
+      id TEXT PRIMARY KEY,
+      room_change_id TEXT NOT NULL UNIQUE REFERENCES room_changes(id) ON DELETE CASCADE,
+      status TEXT NOT NULL CHECK (status IN ('PENDING', 'SENT', 'FAILED')),
+      attempts INTEGER NOT NULL DEFAULT 0,
+      next_retry_at TEXT,
+      last_error TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS map_assets (
+      id TEXT PRIMARY KEY,
+      campus_id TEXT NOT NULL REFERENCES campuses(id),
+      building TEXT NOT NULL,
+      floor TEXT NOT NULL,
+      svg_or_image_url TEXT NOT NULL,
+      directions_text TEXT NOT NULL,
+      UNIQUE (campus_id, building, floor)
+    );
+  `);
+}
+
+export function seedDatabase(db: DatabaseSync): void {
+  const existing = db.prepare("SELECT COUNT(*) as count FROM users").get() as { count: number };
+  if (existing.count > 0) return;
+
+  const pwHash = hashPassword("RoomShift@2026");
+
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const insertUser = db.prepare(
+      "INSERT INTO users (id, name, email, password_hash, role) VALUES (?, ?, ?, ?, ?)"
+    );
+    insertUser.run("u-lec-1", "TS. Nguyễn Văn An", "lecturer1@roomshift.edu.vn", pwHash, "LECTURER");
+    insertUser.run("u-lec-2", "ThS. Trần Thị Bình", "lecturer2@roomshift.edu.vn", pwHash, "LECTURER");
+    insertUser.run("u-coord-1", "Lê Minh Điều Phối", "coordinator1@roomshift.edu.vn", pwHash, "COORDINATOR");
+    insertUser.run("u-coord-2", "Phạm Thu Điều Phối", "coordinator2@roomshift.edu.vn", pwHash, "COORDINATOR");
+    insertUser.run("u-stu-1", "Hoàng Sinh Viên (SE1801)", "student1@roomshift.edu.vn", pwHash, "STUDENT");
+    insertUser.run("u-stu-2", "Võ Sinh Viên (SE1801)", "student2@roomshift.edu.vn", pwHash, "STUDENT");
+    insertUser.run("u-stu-3", "Đặng Sinh Viên (SE1802)", "student3@roomshift.edu.vn", pwHash, "STUDENT");
+
+    const insertCampus = db.prepare("INSERT INTO campuses (id, name, address) VALUES (?, ?, ?)");
+    insertCampus.run("c-1", "Cơ sở 1 - Quận 1", "268 Lý Thường Kiệt, Quận 10, TP.HCM");
+    insertCampus.run("c-2", "Cơ sở 2 - Thủ Đức", "Khu Công Nghệ Cao, TP. Thủ Đức, TP.HCM");
+
+    const insertRoom = db.prepare(
+      "INSERT INTO rooms (id, code, campus_id, building, floor, capacity, is_active) VALUES (?, ?, ?, ?, ?, ?, ?)"
+    );
+    // Campus 1 rooms
+    insertRoom.run("r-101", "A1.101", "c-1", "Tòa A1", "Tầng 1", 35, 1);
+    insertRoom.run("r-102", "A1.102", "c-1", "Tòa A1", "Tầng 1", 39, 1); // Edge case: 39 chỗ (không đủ cho lớp 40)
+    insertRoom.run("r-201", "A1.201", "c-1", "Tòa A1", "Tầng 2", 40, 1); // Edge case: đúng 40 chỗ
+    insertRoom.run("r-202", "A2.202", "c-1", "Tòa A2", "Tầng 2", 60, 1);
+    insertRoom.run("r-301", "A2.301", "c-1", "Tòa A2", "Tầng 3", 80, 0); // Inactive room
+    insertRoom.run("r-302", "B1.302", "c-1", "Tòa B1", "Tầng 3", 50, 1); // No map asset (for AC9 fallback)
+    // Campus 2 rooms
+    insertRoom.run("r-c2-101", "H1.101", "c-2", "Tòa H1", "Tầng 1", 70, 1);
+
+    const insertFeature = db.prepare(
+      "INSERT INTO room_features (id, room_id, feature_code, feature_label) VALUES (?, ?, ?, ?)"
+    );
+    const featureRows: Array<[string, string, string, string]> = [
+      ["rf-1", "r-101", "PROJECTOR", "Máy chiếu"],
+      ["rf-2", "r-102", "PROJECTOR", "Máy chiếu"],
+      ["rf-3", "r-102", "AUDIO", "Âm thanh"],
+      ["rf-4", "r-201", "PROJECTOR", "Máy chiếu"],
+      ["rf-5", "r-201", "AUDIO", "Âm thanh"],
+      ["rf-6", "r-202", "PROJECTOR", "Máy chiếu"],
+      ["rf-7", "r-202", "AUDIO", "Âm thanh"],
+      ["rf-8", "r-202", "COMPUTER_LAB", "Phòng máy tính"],
+      ["rf-9", "r-302", "PROJECTOR", "Máy chiếu"],
+      ["rf-10", "r-302", "AUDIO", "Âm thanh"],
+      ["rf-11", "r-c2-101", "PROJECTOR", "Máy chiếu"],
+      ["rf-12", "r-c2-101", "AUDIO", "Âm thanh"],
+    ];
+    for (const row of featureRows) insertFeature.run(...row);
+
+    const insertClass = db.prepare("INSERT INTO classes (id, code, name) VALUES (?, ?, ?)");
+    insertClass.run("cls-1", "SE1801", "Kỹ thuật phần mềm 1801");
+    insertClass.run("cls-2", "SE1802", "Kỹ thuật phần mềm 1802");
+
+    const insertEnroll = db.prepare("INSERT INTO enrollments (id, class_id, student_id) VALUES (?, ?, ?)");
+    insertEnroll.run("enr-1", "cls-1", "u-stu-1");
+    insertEnroll.run("enr-2", "cls-1", "u-stu-2");
+    insertEnroll.run("enr-3", "cls-2", "u-stu-3");
+
+    const insertSession = db.prepare(
+      "INSERT INTO sessions (id, class_id, lecturer_id, room_id, start_time, end_time, version) VALUES (?, ?, ?, ?, ?, ?, 1)"
+    );
+    // Use fixed ISO dates for predictable filtering & testing
+    insertSession.run("ses-1", "cls-1", "u-lec-1", "r-101", "2026-12-02T07:30:00+07:00", "2026-12-02T09:30:00+07:00");
+    insertSession.run("ses-2", "cls-2", "u-lec-2", "r-102", "2026-12-02T07:30:00+07:00", "2026-12-02T09:30:00+07:00");
+    // Adjacent back-to-back session in r-201 (09:30 - 11:30) -> NOT overlapping with 07:30 - 09:30!
+    insertSession.run("ses-3", "cls-1", "u-lec-1", "r-201", "2026-12-02T09:30:00+07:00", "2026-12-02T11:30:00+07:00");
+    // Session occupying r-202 during 08:00 - 10:00 -> overlaps with 07:30 - 09:30
+    insertSession.run("ses-4", "cls-2", "u-lec-2", "r-202", "2026-12-02T08:00:00+07:00", "2026-12-02T10:00:00+07:00");
+
+    const insertMap = db.prepare(
+      "INSERT INTO map_assets (id, campus_id, building, floor, svg_or_image_url, directions_text) VALUES (?, ?, ?, ?, ?, ?)"
+    );
+    insertMap.run(
+      "map-1",
+      "c-1",
+      "Tòa A1",
+      "Tầng 2",
+      "/maps/a1-floor2.svg",
+      "Từ cổng chính Cơ sở 1 đi thẳng 50m vào sảnh Tòa A1, lên cầu thang bộ hoặc thang máy lên Tầng 2, rẽ phải hành lang để đến phòng A1.201."
+    );
+    insertMap.run(
+      "map-2",
+      "c-1",
+      "Tòa A2",
+      "Tầng 2",
+      "/maps/a2-floor2.svg",
+      "Từ sảnh Tòa A1 đi qua cầu nối sang Tòa A2, lên Tầng 2 phòng A2.202."
+    );
+
+    db.exec("COMMIT");
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+}
+
+export function createDb(dbPath?: string): DatabaseSync {
+  const targetPath =
+    dbPath ?? process.env.ROOMSHIFT_DB_PATH ?? path.join(process.cwd(), "data", "roomshift.db");
+
+  if (targetPath !== ":memory:") {
+    fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+  }
+
+  const db = new DatabaseSync(targetPath);
+  initSchema(db);
+  if (!dbPath) {
+    seedDatabase(db);
+  }
+  return db;
+}
+
+const globalForDb = globalThis as unknown as { __roomshiftDb?: DatabaseSync };
+
+export function getDb(): DatabaseSync {
+  if (!globalForDb.__roomshiftDb) {
+    globalForDb.__roomshiftDb = createDb();
+  }
+  return globalForDb.__roomshiftDb;
+}
