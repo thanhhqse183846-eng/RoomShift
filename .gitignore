@@ -1,0 +1,29 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.*
+
+# Next.js / Build
+.next/
+out/
+build/
+dist/
+
+# Local SQLite database
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+data/*.sqlite*
+
+# Environment
+.env
+.env*.local
+
+# Logs & OS
+*.log
+.DS_Store
+Thumbs.db
+
+# Local tooling / skills directory
+open-sdlc-skills/
