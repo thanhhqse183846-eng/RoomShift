@@ -27,3 +27,7 @@ Thumbs.db
 
 # Local tooling / skills directory
 open-sdlc-skills/
+
+# Independent RoomShift 2.0 repositories (not nested/submodules)
+RoomShift-FE/
+RoomShift-BE/
