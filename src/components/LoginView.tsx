@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import React, { useState } from "react";
 import { Building2, LogIn } from "lucide-react";
 import type { Role } from "@/lib/schemas";
 
@@ -11,11 +11,12 @@ export interface AuthUser {
   role: Role;
 }
 
-const DEMO_ACCOUNTS = [
+export const DEMO_ACCOUNTS = [
   { label: "Giảng viên 1 (TS. An)", email: "lecturer1@roomshift.edu.vn", role: "LECTURER" },
   { label: "Điều phối viên 1 (Lê Minh)", email: "coordinator1@roomshift.edu.vn", role: "COORDINATOR" },
   { label: "Sinh viên 1 (Lớp SE1801)", email: "student1@roomshift.edu.vn", role: "STUDENT" },
   { label: "Sinh viên 3 (Lớp SE1802)", email: "student3@roomshift.edu.vn", role: "STUDENT" },
+  { label: "Quản trị viên Hệ thống", email: "admin1@roomshift.edu.vn", role: "ADMIN" },
 ];
 
 export function LoginView({ onSuccess }: { onSuccess: (user: AuthUser) => void }) {
