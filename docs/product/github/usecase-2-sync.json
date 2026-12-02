@@ -1,0 +1,331 @@
+{
+  "schema_version": 1,
+  "status": "issues-and-project-verified",
+  "date": "2026-12-02",
+  "repository": "thanhhqse183846-eng/RoomShift",
+  "project_id": "PVT_kwHOEIlAx84BuE2l",
+  "project_number": 6,
+  "project_url": "https://github.com/users/thanhhqse183846-eng/projects/6",
+  "source_sha256": "20ecb36aa4d6ce75cfcb2862e16e3287d70658df330963560a5c969c3701b554",
+  "story_count": 29,
+  "story_points_total": 156,
+  "fields": {
+    "Status": "PVTSSF_lAHOEIlAx84BuE2lzhsLCYA",
+    "Priority": "PVTSSF_lAHOEIlAx84BuE2lzhsLCfE",
+    "Story points": "PVTF_lAHOEIlAx84BuE2lzhsTud0",
+    "Sprint nguồn": "PVTF_lAHOEIlAx84BuE2lzhsTufY",
+    "MoSCoW": "PVTSSF_lAHOEIlAx84BuE2lzhsTuf4"
+  },
+  "issues": [
+    {
+      "id": "SRS",
+      "sync_key": "roomshift:usecase-2:srs",
+      "number": 19,
+      "url": "https://github.com/thanhhqse183846-eng/RoomShift/issues/19",
+      "node_id": "I_kwDOWCsC_s8AAAABkcVlNA",
+      "project_item_id": "PVTI_lAHOEIlAx84BuE2lzhNskpM",
+      "created": false,
+      "added_to_project": false
+    },
+    {
+      "id": "US-01",
+      "sync_key": "roomshift:usecase-2:US-01",
+      "number": 20,
+      "url": "https://github.com/thanhhqse183846-eng/RoomShift/issues/20",
+      "node_id": "I_kwDOWCsC_s8AAAABkcVo0g",
+      "project_item_id": "PVTI_lAHOEIlAx84BuE2lzhNskts",
+      "created": false,
+      "added_to_project": false
+    },
+    {
+      "id": "US-02",
+      "sync_key": "roomshift:usecase-2:US-02",
+      "number": 21,
+      "url": "https://github.com/thanhhqse183846-eng/RoomShift/issues/21",
+      "node_id": "I_kwDOWCsC_s8AAAABkcVs_w",
+      "project_item_id": "PVTI_lAHOEIlAx84BuE2lzhNskxk",
+      "created": false,
+      "added_to_project": false
+    },
+    {
+      "id": "US-03",
+      "sync_key": "roomshift:usecase-2:US-03",
+      "number": 22,
+      "url": "https://github.com/thanhhqse183846-eng/RoomShift/issues/22",
+      "node_id": "I_kwDOWCsC_s8AAAABkcVxWg",
+      "project_item_id": "PVTI_lAHOEIlAx84BuE2lzhNsk2A",
+      "created": false,
+      "added_to_project": false
+    },
+    {
+      "id": "US-04",
+      "sync_key": "roomshift:usecase-2:US-04",
+      "number": 23,
+      "url": "https://github.com/thanhhqse183846-eng/RoomShift/issues/23",
+      "node_id": "I_kwDOWCsC_s8AAAABkcV09w",
+      "project_item_id": "PVTI_lAHOEIlAx84BuE2lzhNsk5c",
+      "created": false,
+      "added_to_project": false
+    },
+    {
+      "id": "US-05",
+      "sync_key": "roomshift:usecase-2:US-05",
+      "number": 24,
+      "url": "https://github.com/thanhhqse183846-eng/RoomShift/issues/24",
+      "node_id": "I_kwDOWCsC_s8AAAABkcV4bA",
+      "project_item_id": "PVTI_lAHOEIlAx84BuE2lzhNsk84",
+      "created": false,
+      "added_to_project": false
+    },
+    {
+      "id": "US-06",
+      "sync_key": "roomshift:usecase-2:US-06",
+      "number": 25,
+      "url": "https://github.com/thanhhqse183846-eng/RoomShift/issues/25",
+      "node_id": "I_kwDOWCsC_s8AAAABkcV8lA",
+      "project_item_id": "PVTI_lAHOEIlAx84BuE2lzhNslAU",
+      "created": false,
+      "added_to_project": false
+    },
+    {
+      "id": "US-07",
+      "sync_key": "roomshift:usecase-2:US-07",
+      "number": 26,
+      "url": "https://github.com/thanhhqse183846-eng/RoomShift/issues/26",
+      "node_id": "I_kwDOWCsC_s8AAAABkcXEZA",
+      "project_item_id": "PVTI_lAHOEIlAx84BuE2lzhNsmBI",
+      "created": false,
+      "added_to_project": false
+    },
+    {
+      "id": "US-08",
+      "sync_key": "roomshift:usecase-2:US-08",
+      "number": 27,
+      "url": "https://github.com/thanhhqse183846-eng/RoomShift/issues/27",
+      "node_id": "I_kwDOWCsC_s8AAAABkcXIEQ",
+      "project_item_id": "PVTI_lAHOEIlAx84BuE2lzhNsmDY",
+      "created": false,
+      "added_to_project": false
+    },
+    {
+      "id": "US-09",
+      "sync_key": "roomshift:usecase-2:US-09",
+      "number": 28,
+      "url": "https://github.com/thanhhqse183846-eng/RoomShift/issues/28",
+      "node_id": "I_kwDOWCsC_s8AAAABkcZupw",
+      "project_item_id": "PVTI_lAHOEIlAx84BuE2lzhNsovI",
+      "created": false,
+      "added_to_project": false
+    },
+    {
+      "id": "US-10",
+      "sync_key": "roomshift:usecase-2:US-10",
+      "number": 29,
+      "url": "https://github.com/thanhhqse183846-eng/RoomShift/issues/29",
+      "node_id": "I_kwDOWCsC_s8AAAABkcZ1Cw",
+      "project_item_id": "PVTI_lAHOEIlAx84BuE2lzhNso1w",
+      "created": false,
+      "added_to_project": false
+    },
+    {
+      "id": "US-11",
+      "sync_key": "roomshift:usecase-2:US-11",
+      "number": 30,
+      "url": "https://github.com/thanhhqse183846-eng/RoomShift/issues/30",
+      "node_id": "I_kwDOWCsC_s8AAAABkcZ6YQ",
+      "project_item_id": "PVTI_lAHOEIlAx84BuE2lzhNso7s",
+      "created": false,
+      "added_to_project": false
+    },
+    {
+      "id": "US-12",
+      "sync_key": "roomshift:usecase-2:US-12",
+      "number": 31,
+      "url": "https://github.com/thanhhqse183846-eng/RoomShift/issues/31",
+      "node_id": "I_kwDOWCsC_s8AAAABkcZ_mA",
+      "project_item_id": "PVTI_lAHOEIlAx84BuE2lzhNso_U",
+      "created": false,
+      "added_to_project": false
+    },
+    {
+      "id": "US-13",
+      "sync_key": "roomshift:usecase-2:US-13",
+      "number": 32,
+      "url": "https://github.com/thanhhqse183846-eng/RoomShift/issues/32",
+      "node_id": "I_kwDOWCsC_s8AAAABkcaEMg",
+      "project_item_id": "PVTI_lAHOEIlAx84BuE2lzhNspEU",
+      "created": false,
+      "added_to_project": false
+    },
+    {
+      "id": "US-14",
+      "sync_key": "roomshift:usecase-2:US-14",
+      "number": 33,
+      "url": "https://github.com/thanhhqse183846-eng/RoomShift/issues/33",
+      "node_id": "I_kwDOWCsC_s8AAAABkcaJFg",
+      "project_item_id": "PVTI_lAHOEIlAx84BuE2lzhNspJU",
+      "created": false,
+      "added_to_project": false
+    },
+    {
+      "id": "US-15",
+      "sync_key": "roomshift:usecase-2:US-15",
+      "number": 34,
+      "url": "https://github.com/thanhhqse183846-eng/RoomShift/issues/34",
+      "node_id": "I_kwDOWCsC_s8AAAABkcaNuA",
+      "project_item_id": "PVTI_lAHOEIlAx84BuE2lzhNspNA",
+      "created": false,
+      "added_to_project": false
+    },
+    {
+      "id": "US-16",
+      "sync_key": "roomshift:usecase-2:US-16",
+      "number": 35,
+      "url": "https://github.com/thanhhqse183846-eng/RoomShift/issues/35",
+      "node_id": "I_kwDOWCsC_s8AAAABkcaSBQ",
+      "project_item_id": "PVTI_lAHOEIlAx84BuE2lzhNspRE",
+      "created": false,
+      "added_to_project": false
+    },
+    {
+      "id": "US-17",
+      "sync_key": "roomshift:usecase-2:US-17",
+      "number": 36,
+      "url": "https://github.com/thanhhqse183846-eng/RoomShift/issues/36",
+      "node_id": "I_kwDOWCsC_s8AAAABkcaWfQ",
+      "project_item_id": "PVTI_lAHOEIlAx84BuE2lzhNspU4",
+      "created": false,
+      "added_to_project": false
+    },
+    {
+      "id": "US-18",
+      "sync_key": "roomshift:usecase-2:US-18",
+      "number": 37,
+      "url": "https://github.com/thanhhqse183846-eng/RoomShift/issues/37",
+      "node_id": "I_kwDOWCsC_s8AAAABkcabJA",
+      "project_item_id": "PVTI_lAHOEIlAx84BuE2lzhNspYQ",
+      "created": false,
+      "added_to_project": false
+    },
+    {
+      "id": "US-19",
+      "sync_key": "roomshift:usecase-2:US-19",
+      "number": 38,
+      "url": "https://github.com/thanhhqse183846-eng/RoomShift/issues/38",
+      "node_id": "I_kwDOWCsC_s8AAAABkcagdw",
+      "project_item_id": "PVTI_lAHOEIlAx84BuE2lzhNspd4",
+      "created": false,
+      "added_to_project": false
+    },
+    {
+      "id": "US-20",
+      "sync_key": "roomshift:usecase-2:US-20",
+      "number": 39,
+      "url": "https://github.com/thanhhqse183846-eng/RoomShift/issues/39",
+      "node_id": "I_kwDOWCsC_s8AAAABkcalrA",
+      "project_item_id": "PVTI_lAHOEIlAx84BuE2lzhNsphk",
+      "created": false,
+      "added_to_project": false
+    },
+    {
+      "id": "US-21",
+      "sync_key": "roomshift:usecase-2:US-21",
+      "number": 40,
+      "url": "https://github.com/thanhhqse183846-eng/RoomShift/issues/40",
+      "node_id": "I_kwDOWCsC_s8AAAABkcaq_w",
+      "project_item_id": "PVTI_lAHOEIlAx84BuE2lzhNspmU",
+      "created": false,
+      "added_to_project": false
+    },
+    {
+      "id": "US-22",
+      "sync_key": "roomshift:usecase-2:US-22",
+      "number": 41,
+      "url": "https://github.com/thanhhqse183846-eng/RoomShift/issues/41",
+      "node_id": "I_kwDOWCsC_s8AAAABkcavpA",
+      "project_item_id": "PVTI_lAHOEIlAx84BuE2lzhNspq0",
+      "created": false,
+      "added_to_project": false
+    },
+    {
+      "id": "US-23",
+      "sync_key": "roomshift:usecase-2:US-23",
+      "number": 42,
+      "url": "https://github.com/thanhhqse183846-eng/RoomShift/issues/42",
+      "node_id": "I_kwDOWCsC_s8AAAABkca1ZA",
+      "project_item_id": "PVTI_lAHOEIlAx84BuE2lzhNspwE",
+      "created": false,
+      "added_to_project": false
+    },
+    {
+      "id": "US-24",
+      "sync_key": "roomshift:usecase-2:US-24",
+      "number": 43,
+      "url": "https://github.com/thanhhqse183846-eng/RoomShift/issues/43",
+      "node_id": "I_kwDOWCsC_s8AAAABkca6dQ",
+      "project_item_id": "PVTI_lAHOEIlAx84BuE2lzhNsp2E",
+      "created": false,
+      "added_to_project": false
+    },
+    {
+      "id": "US-25",
+      "sync_key": "roomshift:usecase-2:US-25",
+      "number": 44,
+      "url": "https://github.com/thanhhqse183846-eng/RoomShift/issues/44",
+      "node_id": "I_kwDOWCsC_s8AAAABkca_bw",
+      "project_item_id": "PVTI_lAHOEIlAx84BuE2lzhNsp6Y",
+      "created": false,
+      "added_to_project": false
+    },
+    {
+      "id": "US-26",
+      "sync_key": "roomshift:usecase-2:US-26",
+      "number": 45,
+      "url": "https://github.com/thanhhqse183846-eng/RoomShift/issues/45",
+      "node_id": "I_kwDOWCsC_s8AAAABkcbE5Q",
+      "project_item_id": "PVTI_lAHOEIlAx84BuE2lzhNsp_U",
+      "created": false,
+      "added_to_project": false
+    },
+    {
+      "id": "US-27",
+      "sync_key": "roomshift:usecase-2:US-27",
+      "number": 46,
+      "url": "https://github.com/thanhhqse183846-eng/RoomShift/issues/46",
+      "node_id": "I_kwDOWCsC_s8AAAABkcbJmg",
+      "project_item_id": "PVTI_lAHOEIlAx84BuE2lzhNsqDI",
+      "created": false,
+      "added_to_project": false
+    },
+    {
+      "id": "US-28",
+      "sync_key": "roomshift:usecase-2:US-28",
+      "number": 47,
+      "url": "https://github.com/thanhhqse183846-eng/RoomShift/issues/47",
+      "node_id": "I_kwDOWCsC_s8AAAABkcbOkg",
+      "project_item_id": "PVTI_lAHOEIlAx84BuE2lzhNsqHo",
+      "created": false,
+      "added_to_project": false
+    },
+    {
+      "id": "US-29",
+      "sync_key": "roomshift:usecase-2:US-29",
+      "number": 48,
+      "url": "https://github.com/thanhhqse183846-eng/RoomShift/issues/48",
+      "node_id": "I_kwDOWCsC_s8AAAABkcbT1w",
+      "project_item_id": "PVTI_lAHOEIlAx84BuE2lzhNsqLw",
+      "created": false,
+      "added_to_project": false
+    }
+  ],
+  "verification": {
+    "unique_issues": 30,
+    "stories": 29,
+    "project_items": 30,
+    "source_acceptance_criteria": "preserved",
+    "story_metadata": "verified",
+    "application_tests": "Not run; requirements sync only",
+    "preexisting_project_items_unchanged": 20
+  },
+  "documentation_pull_request": "https://github.com/thanhhqse183846-eng/RoomShift/pull/18"
+}

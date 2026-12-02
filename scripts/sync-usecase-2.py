@@ -1,7 +1,7 @@
 """Sync the reviewed usecase_2 manifest to its verified GitHub Project.
 
 Default mode reads and reports a plan. --apply creates only missing marked issues,
-adds them to Project #6 and initializes metadata on newly added items.
+adds them to Project #6 and fills only blank metadata on marked items.
 Existing issue bodies, assignees, lifecycle states and project values are preserved.
 All CLI subprocesses go through rtk. Authentication stays in gh/keyring.
 """
@@ -13,6 +13,7 @@ import hashlib
 import json
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -38,7 +39,17 @@ def gh(*args: str, payload: dict | None = None):
 
 
 def graphql(query: str):
-    response = gh("api", "graphql", payload={"query": query})
+    # Retry only reads and idempotent field assignments, never issue creation.
+    for attempt in range(3):
+        try:
+            response = gh("api", "graphql", payload={"query": query})
+            break
+        except RuntimeError as error:
+            safe = query.lstrip().startswith("query") or "updateProjectV2ItemFieldValue" in query
+            transient = any(code in str(error) for code in ("HTTP 502", "HTTP 503", "HTTP 504"))
+            if not safe or not transient or attempt == 2:
+                raise
+            time.sleep(2 ** attempt)
     if response.get("errors"):
         raise RuntimeError(json.dumps(response["errors"], ensure_ascii=False))
     return response["data"]
@@ -71,6 +82,12 @@ def read_items(ids):
       }
     }""".replace("__IDS__", json.dumps(ids))
     return graphql(query)["nodes"]
+
+
+def issue_membership(issue_node_id):
+    query = "query{node(id:" + json.dumps(issue_node_id) + "){... on Issue{projectItems(first:100){nodes{id project{id}}}}}}"
+    nodes = graphql(query)["node"]["projectItems"]["nodes"]
+    return next((item for item in nodes if item["project"]["id"] == PROJECT), None)
 
 
 def main():
@@ -141,8 +158,9 @@ def main():
             "fields": {name: by_name[name]["id"] for name in ["Status", "Priority", "Story points", "Sprint nguồn", "MoSCoW"]},
             "issues": [],
         }
-        updates = []
-        created_srs = False
+        # A Project automation may add an issue between POST and item-add.
+        # Resolve membership again on that specific conflict, without recreating it.
+        specs_by_id = {spec["id"]: spec for spec in specs}
         for spec in specs:
             issue = spec["existing"]
             created = issue is None
@@ -151,35 +169,55 @@ def main():
                 if spec["id"] == "US-07":
                     labels.append("blocked-policy")
                 issue = gh("api", f"repos/{REPO}/issues", "--method", "POST", payload={"title": spec["title"], "body": spec["body"], "labels": labels})
-                created_srs |= spec["id"] == "SRS"
             item = item_by_url.get(issue["html_url"])
             added = item is None
             if added:
-                item = gh("project", "item-add", "6", "--owner", OWNER, "--url", issue["html_url"], "--format", "json")
+                item = issue_membership(issue["node_id"])
+                if item is None:
+                    try:
+                        item = gh("project", "item-add", "6", "--owner", OWNER, "--url", issue["html_url"], "--format", "json")
+                    except RuntimeError as error:
+                        if "Content already exists in this project" not in str(error):
+                            raise
+                        for delay in (1, 2, 4):
+                            time.sleep(delay)
+                            item = issue_membership(issue["node_id"])
+                            if item is not None:
+                                break
+                        if item is None:
+                            raise RuntimeError("Project membership still unavailable after bounded read-back retries") from error
             entry = {"id": spec["id"], "sync_key": spec["sync_key"], "number": issue["number"], "url": issue["html_url"], "node_id": issue["node_id"], "project_item_id": item["id"], "created": created, "added_to_project": added}
             receipt["issues"].append(entry)
             # Persist after every issue to make a partial run inspectable/recoverable.
             RECEIPT.write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-            if added:
-                values = [("Status", {"singleSelectOptionId": next(o["id"] for o in by_name["Status"]["options"] if o["name"] == "Todo")})]
-                if spec["id"] != "SRS":
-                    story = spec["story"]
-                    priority = "P0" if story["p0_slice_proposed"] else ("P2" if story["moscow"] == "Could" else "P1")
-                    values.extend([
-                        ("Priority", {"singleSelectOptionId": next(o["id"] for o in by_name["Priority"]["options"] if o["name"] == priority)}),
-                        ("Story points", {"number": story["story_points"]}),
-                        ("Sprint nguồn", {"number": story["sprint"]}),
-                        ("MoSCoW", {"singleSelectOptionId": next(o["id"] for o in by_name["MoSCoW"]["options"] if o["name"] == story["moscow"])}),
-                    ])
-                for name, value in values:
-                    value_text = "{" + ",".join(key + ":" + json.dumps(v) for key, v in value.items()) + "}"
-                    updates.append(f'updateProjectV2ItemFieldValue(input:{{projectId:{json.dumps(PROJECT)},itemId:{json.dumps(item["id"])},fieldId:{json.dumps(by_name[name]["id"])},value:{value_text}}}){{projectV2Item{{id}}}}')
             print(f"{spec['id']}: #{issue['number']} ({'created' if created else 'preserved'}), Project #6", flush=True)
-        for start in range(0, len(updates), 30):
-            chunk = updates[start:start + 30]
+        # Resume incomplete runs by filling only blank metadata, preserving all
+        # existing values even when populated by a person or Project automation.
+        current_nodes = {node["id"]: node for node in read_items([e["project_item_id"] for e in receipt["issues"]])}
+        updates = []
+        for entry in receipt["issues"]:
+            spec = specs_by_id[entry["id"]]
+            present = {v["field"]["name"] for v in current_nodes[entry["project_item_id"]]["fieldValues"]["nodes"] if v}
+            values = [("Status", {"singleSelectOptionId": next(o["id"] for o in by_name["Status"]["options"] if o["name"] == "Todo")})]
+            if spec["id"] != "SRS":
+                story = spec["story"]
+                priority = "P0" if story["p0_slice_proposed"] else ("P2" if story["moscow"] == "Could" else "P1")
+                values.extend([
+                    ("Priority", {"singleSelectOptionId": next(o["id"] for o in by_name["Priority"]["options"] if o["name"] == priority)}),
+                    ("Story points", {"number": story["story_points"]}),
+                    ("Sprint nguồn", {"number": story["sprint"]}),
+                    ("MoSCoW", {"singleSelectOptionId": next(o["id"] for o in by_name["MoSCoW"]["options"] if o["name"] == story["moscow"])}),
+                ])
+            for name, value in values:
+                if name not in present:
+                    value_text = "{" + ",".join(key + ":" + json.dumps(v) for key, v in value.items()) + "}"
+                    updates.append(f'updateProjectV2ItemFieldValue(input:{{projectId:{json.dumps(PROJECT)},itemId:{json.dumps(entry["project_item_id"])},fieldId:{json.dumps(by_name[name]["id"])},value:{value_text}}}){{projectV2Item{{id}}}}')
+        for start in range(0, len(updates), 10):
+            chunk = updates[start:start + 10]
             query = "mutation{" + " ".join(f"v{i}:{mutation}" for i, mutation in enumerate(chunk)) + "}"
             graphql(query)
-        if created_srs:
+        current_srs = gh("api", f"repos/{REPO}/issues/{receipt['issues'][0]['number']}")
+        if current_srs["body"] == manifest["srs_issue"]["body"]:
             srs = receipt["issues"][0]
             story_by_id = {story["id"]: story for story in manifest["stories"]}
             body = manifest["srs_issue"]["body"] + "\n## Backlog theo sprint nguồn\n"
@@ -208,11 +246,10 @@ def main():
             story = story_by_id[entry["id"]]
             for ac in story["source_acceptance_criteria"]:
                 assert ac in issue["body"], f"Missing source AC for {entry['id']}"
-            if entry["added_to_project"]:
-                values = {v["field"]["name"]: v for v in node["fieldValues"]["nodes"] if v}
-                assert values["Story points"]["number"] == story["story_points"]
-                assert values["Sprint nguồn"]["number"] == story["sprint"]
-                assert values["MoSCoW"]["name"] == story["moscow"]
+            values = {v["field"]["name"]: v for v in node["fieldValues"]["nodes"] if v}
+            assert values["Story points"]["number"] == story["story_points"]
+            assert values["Sprint nguồn"]["number"] == story["sprint"]
+            assert values["MoSCoW"]["name"] == story["moscow"]
             assert "usecase-2" in {label["name"] for label in issue["labels"]}
     assert len(receipt["issues"]) == 30 and len(project_nodes) == 30
     assert "blocked-policy" in {label["name"] for label in readback[next(e["number"] for e in receipt["issues"] if e["id"] == "US-07")]["labels"]}
