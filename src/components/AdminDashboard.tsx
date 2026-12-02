@@ -79,6 +79,7 @@ export function AdminDashboard({
   const [feedback, setFeedback] = useState<{ type: "error" | "success"; text: string } | null>(null);
 
   const [filterCampus, setFilterCampus] = useState("");
+  const [allowReject, setAllowReject] = useState(true);
   const [submitting, setSubmitting] = useState(false);
 
   // Campus Drawer
@@ -111,22 +112,25 @@ export function AdminDashboard({
     setLoading(true);
     setError(null);
     try {
-      const [cmpRes, rmRes, mntRes] = await Promise.all([
+      const [cmpRes, rmRes, mntRes, setRes] = await Promise.all([
         fetch("/api/admin/campuses"),
         fetch("/api/admin/rooms"),
         fetch("/api/admin/maintenances"),
+        fetch("/api/admin/settings"),
       ]);
       if (!cmpRes.ok || !rmRes.ok || !mntRes.ok) {
         throw new Error("Không thể tải dữ liệu quản trị phòng và lịch bảo trì");
       }
-      const [cmpData, rmData, mntData] = await Promise.all([
+      const [cmpData, rmData, mntData, setData] = await Promise.all([
         cmpRes.json(),
         rmRes.json(),
         mntRes.json(),
+        setRes.ok ? setRes.json() : Promise.resolve({ settings: { allowReject: true } }),
       ]);
       setCampuses(cmpData.campuses ?? []);
       setRooms(rmData.rooms ?? []);
       setMaintenances(mntData.maintenances ?? []);
+      setAllowReject(Boolean(setData.settings?.allowReject ?? true));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Đã xảy ra lỗi");
     } finally {
@@ -335,6 +339,25 @@ export function AdminDashboard({
     );
   }
 
+  async function handleToggleAllowReject() {
+    setFeedback(null);
+    const next = !allowReject;
+    const res = await fetch("/api/admin/settings", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ allowReject: next }),
+    });
+    if (res.ok) {
+      setAllowReject(next);
+      setFeedback({
+        type: "success",
+        text: next
+          ? "Đã bật cho phép Điều phối viên từ chối yêu cầu (REJECTED)."
+          : "Đã tắt chức năng từ chối yêu cầu (nút Từ chối bị ẩn và API trả 403).",
+      });
+    }
+  }
+
   return (
     <AppShell
       user={user}
@@ -342,13 +365,13 @@ export function AdminDashboard({
       activeNav={activeNav}
       onSelectNav={setActiveNav}
       pageTitle="Trung tâm Quản trị Hạ tầng (Admin)"
-      pageSubtitle="Quản lý cơ sở, phòng học, thiết bị & lịch bảo trì • Tách biệt quyền không duyệt đổi phòng"
+      pageSubtitle="Quản lý cơ sở, phòng học, thiết bị, bảo trì & chính sách vận hành"
       onRefresh={() => void loadAll()}
       refreshing={loading}
       onLogout={onLogout}
     >
       <div className="space-y-6">
-        {/* RBAC Separation Banner */}
+        {/* RBAC Separation & Reject Policy Toggle Banner (US-15 / US-22) */}
         <div
           className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-xs"
           style={{
@@ -360,9 +383,21 @@ export function AdminDashboard({
           <span className="inline-flex items-center gap-2 font-semibold">
             <ShieldAlert className="h-4 w-4 shrink-0" style={{ color: "var(--rs-amber)" }} />
             <span>
-              Tách biệt thẩm quyền (US-22/26): Quản trị viên quản lý danh mục hạ tầng & bảo trì, không có quyền duyệt yêu cầu đổi phòng.
+              Tách biệt thẩm quyền: Admin không có quyền duyệt yêu cầu đổi phòng.
             </span>
           </span>
+          <button
+            type="button"
+            onClick={() => void handleToggleAllowReject()}
+            className="inline-flex min-h-8 items-center gap-2 rounded-xl border px-3 py-1 text-xs font-semibold transition-all"
+            style={{
+              backgroundColor: allowReject ? "var(--rs-emerald-soft)" : "var(--rs-surface-2)",
+              borderColor: allowReject ? "var(--rs-emerald-border)" : "var(--rs-border)",
+              color: allowReject ? "var(--rs-emerald)" : "var(--rs-text-muted)",
+            }}
+          >
+            <span>Từ chối yêu cầu (US-15): {allowReject ? "ĐANG BẬT" : "ĐANG TẮT"}</span>
+          </button>
         </div>
 
         {feedback && (

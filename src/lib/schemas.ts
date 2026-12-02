@@ -3,7 +3,7 @@ import { z } from "zod";
 export const RoleSchema = z.enum(["LECTURER", "COORDINATOR", "STUDENT", "ADMIN"]);
 export type Role = z.infer<typeof RoleSchema>;
 
-export const RequestStatusSchema = z.enum(["PENDING", "NEEDS_REVISION", "APPROVED", "REJECTED"]);
+export const RequestStatusSchema = z.enum(["PENDING", "NEEDS_REVISION", "APPROVED", "REJECTED", "EXPIRED"]);
 export type RequestStatus = z.infer<typeof RequestStatusSchema>;
 
 export const LoginInputSchema = z.object({
@@ -62,4 +62,17 @@ export const CreateMaintenanceSchema = z.object({
   endTime: z.string().min(10, "Thời gian kết thúc không hợp lệ"),
   reason: z.string().trim().min(3, "Vui lòng nhập lý do bảo trì").max(500),
   confirmOverlap: z.boolean().optional().default(false),
+});
+
+export const ReassignRequestSchema = z.object({
+  targetRoomId: z.string().min(1, "Vui lòng chọn phòng mới thay thế"),
+  reason: z.string().trim().max(500).optional().default(""),
+});
+
+export const UpdateSystemSettingsSchema = z.object({
+  allowReject: z.boolean(),
+});
+
+export const ExpireRequestsSchema = z.object({
+  referenceNowIso: z.string().optional(),
 });

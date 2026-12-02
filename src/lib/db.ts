@@ -76,7 +76,7 @@ export function initSchema(db: DatabaseSync): void {
       reason TEXT NOT NULL,
       student_count INTEGER NOT NULL CHECK (student_count > 0),
       required_features_json TEXT NOT NULL DEFAULT '[]',
-      status TEXT NOT NULL CHECK (status IN ('PENDING', 'NEEDS_REVISION', 'APPROVED', 'REJECTED')),
+      status TEXT NOT NULL CHECK (status IN ('PENDING', 'NEEDS_REVISION', 'APPROVED', 'REJECTED', 'EXPIRED')),
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       version INTEGER NOT NULL DEFAULT 1
@@ -93,7 +93,7 @@ export function initSchema(db: DatabaseSync): void {
 
     CREATE TABLE IF NOT EXISTS room_changes (
       id TEXT PRIMARY KEY,
-      request_id TEXT NOT NULL UNIQUE REFERENCES change_requests(id),
+      request_id TEXT NOT NULL REFERENCES change_requests(id),
       session_id TEXT NOT NULL REFERENCES sessions(id),
       old_room_id TEXT NOT NULL REFERENCES rooms(id),
       new_room_id TEXT NOT NULL REFERENCES rooms(id),
@@ -155,6 +155,15 @@ export function initSchema(db: DatabaseSync): void {
       created_at TEXT NOT NULL,
       is_active INTEGER NOT NULL DEFAULT 1
     );
+
+    CREATE TABLE IF NOT EXISTS system_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    INSERT OR IGNORE INTO system_settings (key, value, updated_at)
+    VALUES ('allow_reject', 'true', '2026-12-02T00:00:00.000Z');
   `);
 
   migrateExistingSchema(db);
@@ -197,11 +206,11 @@ function migrateExistingSchema(db: DatabaseSync): void {
     }
   }
 
-  // Upgrade change_requests table CHECK constraint if existing DB lacks 'REJECTED'
+  // Upgrade change_requests table CHECK constraint if existing DB lacks 'REJECTED' or 'EXPIRED'
   const crSqlRow = db
     .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'change_requests'")
     .get() as { sql?: string } | undefined;
-  if (crSqlRow?.sql && !crSqlRow.sql.includes("'REJECTED'")) {
+  if (crSqlRow?.sql && (!crSqlRow.sql.includes("'REJECTED'") || !crSqlRow.sql.includes("'EXPIRED'"))) {
     db.exec("PRAGMA foreign_keys = OFF");
     db.exec("BEGIN IMMEDIATE");
     try {
@@ -213,7 +222,7 @@ function migrateExistingSchema(db: DatabaseSync): void {
           reason TEXT NOT NULL,
           student_count INTEGER NOT NULL CHECK (student_count > 0),
           required_features_json TEXT NOT NULL DEFAULT '[]',
-          status TEXT NOT NULL CHECK (status IN ('PENDING', 'NEEDS_REVISION', 'APPROVED', 'REJECTED')),
+          status TEXT NOT NULL CHECK (status IN ('PENDING', 'NEEDS_REVISION', 'APPROVED', 'REJECTED', 'EXPIRED')),
           created_at TEXT NOT NULL,
           updated_at TEXT NOT NULL,
           version INTEGER NOT NULL DEFAULT 1
@@ -222,6 +231,40 @@ function migrateExistingSchema(db: DatabaseSync): void {
         SELECT id, session_id, requester_id, reason, student_count, required_features_json, status, created_at, updated_at, version FROM change_requests;
         DROP TABLE change_requests;
         ALTER TABLE change_requests_new RENAME TO change_requests;
+      `);
+      db.exec("COMMIT");
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
+    } finally {
+      db.exec("PRAGMA foreign_keys = ON");
+    }
+  }
+
+  // Upgrade room_changes table to allow multiple reassignments (US-17) by removing UNIQUE on request_id
+  const rcSqlRow = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'room_changes'")
+    .get() as { sql?: string } | undefined;
+  if (rcSqlRow?.sql && /request_id\s+TEXT\s+NOT\s+NULL\s+UNIQUE/i.test(rcSqlRow.sql)) {
+    db.exec("PRAGMA foreign_keys = OFF");
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      db.exec(`
+        CREATE TABLE room_changes_new (
+          id TEXT PRIMARY KEY,
+          request_id TEXT NOT NULL REFERENCES change_requests(id),
+          session_id TEXT NOT NULL REFERENCES sessions(id),
+          old_room_id TEXT NOT NULL REFERENCES rooms(id),
+          new_room_id TEXT NOT NULL REFERENCES rooms(id),
+          approved_by TEXT NOT NULL REFERENCES users(id),
+          applied_at TEXT NOT NULL,
+          start_time TEXT NOT NULL,
+          end_time TEXT NOT NULL
+        );
+        INSERT INTO room_changes_new (id, request_id, session_id, old_room_id, new_room_id, approved_by, applied_at, start_time, end_time)
+        SELECT id, request_id, session_id, old_room_id, new_room_id, approved_by, applied_at, start_time, end_time FROM room_changes;
+        DROP TABLE room_changes;
+        ALTER TABLE room_changes_new RENAME TO room_changes;
       `);
       db.exec("COMMIT");
     } catch (err) {

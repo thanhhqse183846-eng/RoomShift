@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckCircle2, Clock, AlertTriangle, XCircle } from "lucide-react";
+import { CheckCircle2, Clock, AlertTriangle, XCircle, TimerOff } from "lucide-react";
 
 const STATUS_MAP: Record<
   string,
@@ -44,6 +44,14 @@ const STATUS_MAP: Record<
     bg: "var(--rs-surface-2)",
     border: "var(--rs-border-strong)",
     Icon: XCircle,
+  },
+  EXPIRED: {
+    label: "Hết hạn (EXPIRED)",
+    shortLabel: "Hết hạn",
+    color: "var(--rs-text-muted)",
+    bg: "var(--rs-surface-2)",
+    border: "var(--rs-border)",
+    Icon: TimerOff,
   },
 };
 
