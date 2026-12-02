@@ -2,12 +2,13 @@
 
 import { useState } from "react";
 import { Building2, LogIn } from "lucide-react";
+import type { Role } from "@/lib/schemas";
 
 export interface AuthUser {
   id: string;
   name: string;
   email: string;
-  role: "LECTURER" | "COORDINATOR" | "STUDENT";
+  role: Role;
 }
 
 const DEMO_ACCOUNTS = [

@@ -7,6 +7,60 @@ export function hashPassword(password: string): string {
   return crypto.createHash("sha256").update(`roomshift:${password}`).digest("hex");
 }
 
+/**
+ * Rebuilds the `users` table if an existing SQLite database lacks `is_active`
+ * or the `'ADMIN'` role in its `CHECK` constraint, preserving all rows and FK children.
+ */
+function migrateUsersTableIfNeeded(db: DatabaseSync): void {
+  const usersMeta = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'")
+    .get() as { sql: string } | undefined;
+  const cols = db.prepare("PRAGMA table_info(users)").all() as Array<{ name: string }>;
+
+  const hasIsActive = cols.some((c) => c.name === "is_active");
+  const hasAdminRole = Boolean(usersMeta?.sql && usersMeta.sql.includes("'ADMIN'"));
+
+  if (hasIsActive && hasAdminRole) return;
+
+  db.exec("PRAGMA foreign_keys = OFF;");
+  try {
+    db.exec("BEGIN IMMEDIATE;");
+    try {
+      db.exec(`
+        CREATE TABLE users_new (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          email TEXT NOT NULL UNIQUE,
+          password_hash TEXT NOT NULL,
+          role TEXT NOT NULL CHECK (role IN ('LECTURER', 'COORDINATOR', 'STUDENT', 'ADMIN')),
+          is_active INTEGER NOT NULL DEFAULT 1
+        );
+      `);
+      if (hasIsActive) {
+        db.exec(`
+          INSERT INTO users_new (id, name, email, password_hash, role, is_active)
+          SELECT id, name, email, password_hash, role, is_active FROM users;
+        `);
+      } else {
+        db.exec(`
+          INSERT INTO users_new (id, name, email, password_hash, role, is_active)
+          SELECT id, name, email, password_hash, role, 1 FROM users;
+        `);
+      }
+      db.exec(`
+        DROP TABLE users;
+        ALTER TABLE users_new RENAME TO users;
+        COMMIT;
+      `);
+    } catch (err) {
+      db.exec("ROLLBACK;");
+      throw err;
+    }
+  } finally {
+    db.exec("PRAGMA foreign_keys = ON;");
+  }
+}
+
 export function initSchema(db: DatabaseSync): void {
   db.exec(`
     PRAGMA journal_mode = WAL;
@@ -18,8 +72,14 @@ export function initSchema(db: DatabaseSync): void {
       name TEXT NOT NULL,
       email TEXT NOT NULL UNIQUE,
       password_hash TEXT NOT NULL,
-      role TEXT NOT NULL CHECK (role IN ('LECTURER', 'COORDINATOR', 'STUDENT'))
+      role TEXT NOT NULL CHECK (role IN ('LECTURER', 'COORDINATOR', 'STUDENT', 'ADMIN')),
+      is_active INTEGER NOT NULL DEFAULT 1
     );
+  `);
+
+  migrateUsersTableIfNeeded(db);
+
+  db.exec(`
 
     CREATE TABLE IF NOT EXISTS campuses (
       id TEXT PRIMARY KEY,
@@ -132,6 +192,65 @@ export function initSchema(db: DatabaseSync): void {
       directions_text TEXT NOT NULL,
       UNIQUE (campus_id, building, floor)
     );
+
+    CREATE TABLE IF NOT EXISTS buildings (
+      id TEXT PRIMARY KEY,
+      campus_id TEXT NOT NULL REFERENCES campuses(id),
+      code TEXT NOT NULL,
+      name TEXT NOT NULL,
+      UNIQUE (campus_id, code)
+    );
+
+    CREATE TABLE IF NOT EXISTS floors (
+      id TEXT PRIMARY KEY,
+      building_id TEXT NOT NULL REFERENCES buildings(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      floor_number INTEGER NOT NULL,
+      UNIQUE (building_id, name)
+    );
+
+    CREATE TABLE IF NOT EXISTS semesters (
+      id TEXT PRIMARY KEY,
+      code TEXT NOT NULL UNIQUE,
+      name TEXT NOT NULL,
+      start_date TEXT NOT NULL,
+      end_date TEXT NOT NULL,
+      is_active INTEGER NOT NULL DEFAULT 1
+    );
+
+    CREATE TABLE IF NOT EXISTS subjects (
+      id TEXT PRIMARY KEY,
+      code TEXT NOT NULL UNIQUE,
+      name TEXT NOT NULL,
+      credits INTEGER NOT NULL DEFAULT 3
+    );
+
+    CREATE TABLE IF NOT EXISTS room_maintenance (
+      id TEXT PRIMARY KEY,
+      room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+      start_time TEXT NOT NULL,
+      end_time TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      created_by TEXT NOT NULL REFERENCES users(id),
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS system_settings (
+      key TEXT PRIMARY KEY,
+      value_json TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      updated_by TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS audit_logs (
+      id TEXT PRIMARY KEY,
+      actor_id TEXT NOT NULL REFERENCES users(id),
+      action TEXT NOT NULL,
+      target_type TEXT NOT NULL,
+      target_id TEXT NOT NULL,
+      detail_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL
+    );
   `);
 }
 
@@ -153,6 +272,7 @@ export function seedDatabase(db: DatabaseSync): void {
     insertUser.run("u-stu-1", "Hoàng Sinh Viên (SE1801)", "student1@roomshift.edu.vn", pwHash, "STUDENT");
     insertUser.run("u-stu-2", "Võ Sinh Viên (SE1801)", "student2@roomshift.edu.vn", pwHash, "STUDENT");
     insertUser.run("u-stu-3", "Đặng Sinh Viên (SE1802)", "student3@roomshift.edu.vn", pwHash, "STUDENT");
+    insertUser.run("u-admin-1", "Quản trị viên Hệ thống", "admin1@roomshift.edu.vn", pwHash, "ADMIN");
 
     const insertCampus = db.prepare("INSERT INTO campuses (id, name, address) VALUES (?, ?, ?)");
     insertCampus.run("c-1", "Cơ sở 1 - Quận 1", "268 Lý Thường Kiệt, Quận 10, TP.HCM");

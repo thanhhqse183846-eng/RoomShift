@@ -28,12 +28,13 @@ export function authenticateUser(
   password: string
 ): { id: string; name: string; email: string; role: Role } | null {
   const row = db
-    .prepare("SELECT id, name, email, password_hash, role FROM users WHERE email = ?")
+    .prepare("SELECT id, name, email, password_hash, role, is_active FROM users WHERE email = ?")
     .get(email.trim().toLowerCase()) as
-    | { id: string; name: string; email: string; password_hash: string; role: Role }
+    | { id: string; name: string; email: string; password_hash: string; role: Role; is_active: number }
     | undefined;
 
   if (!row) return null;
+  if (row.is_active !== 1) return null;
   if (row.password_hash !== hashPassword(password)) return null;
   return { id: row.id, name: row.name, email: row.email, role: row.role };
 }
