@@ -8,7 +8,7 @@ import {
 import { hashPassword } from "../db";
 import { FEATURE_OPTIONS } from "../format";
 import type { Role } from "../schemas";
-import { DomainError } from "./roomshift";
+import { DomainError, processOutbox } from "./roomshift";
 
 function uid(prefix: string): string {
   return `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
@@ -1954,4 +1954,209 @@ export function updateSystemSettings(
 
     return next;
   });
+}
+
+export interface TopRoomStat {
+  roomId: string;
+  roomCode: string;
+  building: string;
+  count: number;
+}
+
+export interface AnalyticsSummary {
+  totalRequests: number;
+  byStatus: {
+    PENDING: number;
+    NEEDS_REVISION: number;
+    APPROVED: number;
+  };
+  avgProcessingMinutes: number;
+  topRooms: TopRoomStat[];
+}
+
+export interface AuditLogRow {
+  id: string;
+  actor_id: string;
+  actor_name: string;
+  actor_email: string;
+  action: string;
+  target_type: string;
+  target_id: string;
+  detail_json: string;
+  created_at: string;
+}
+
+export interface OutboxJobRow {
+  id: string;
+  room_change_id: string;
+  status: "PENDING" | "SENT" | "FAILED";
+  attempts: number;
+  last_error: string | null;
+  next_retry_at: string | null;
+  created_at: string;
+  class_code: string | null;
+  old_room_code: string | null;
+  new_room_code: string | null;
+}
+
+function escapeCsvCell(value: string): string {
+  if (value.includes(",") || value.includes('"') || value.includes("\n") || value.includes("\r")) {
+    return `"${value.replace(/"/g, '""')}"`;
+  }
+  return value;
+}
+
+/**
+ * Computes room-change request KPIs: totals by status, average approval
+ * lead time in minutes, and the top target rooms assigned.
+ */
+export function getAnalyticsSummary(db: DatabaseSync): AnalyticsSummary {
+  const statusRows = db
+    .prepare("SELECT status, COUNT(*) as count FROM change_requests GROUP BY status")
+    .all() as Array<{ status: string; count: number }>;
+
+  const byStatus = {
+    PENDING: 0,
+    NEEDS_REVISION: 0,
+    APPROVED: 0,
+  };
+
+  for (const row of statusRows) {
+    if (row.status === "PENDING" || row.status === "NEEDS_REVISION" || row.status === "APPROVED") {
+      byStatus[row.status] = Number(row.count);
+    }
+  }
+
+  const totalRequests = byStatus.PENDING + byStatus.NEEDS_REVISION + byStatus.APPROVED;
+
+  const timingRows = db
+    .prepare(
+      `SELECT cr.created_at, rc.applied_at
+       FROM room_changes rc
+       JOIN change_requests cr ON cr.id = rc.request_id`
+    )
+    .all() as Array<{ created_at: string; applied_at: string }>;
+
+  const diffs = timingRows
+    .map((r) => (Date.parse(r.applied_at) - Date.parse(r.created_at)) / 60_000)
+    .filter((minutes) => Number.isFinite(minutes) && minutes >= 0);
+
+  const avgProcessingMinutes =
+    diffs.length === 0
+      ? 0
+      : Math.round((diffs.reduce((sum, val) => sum + val, 0) / diffs.length) * 100) / 100;
+
+  const topRooms = db
+    .prepare(
+      `SELECT r.id as roomId, r.code as roomCode, r.building as building, COUNT(*) as count
+       FROM room_changes rc
+       JOIN rooms r ON r.id = rc.new_room_id
+       GROUP BY r.id, r.code, r.building
+       ORDER BY count DESC, r.code ASC
+       LIMIT 5`
+    )
+    .all() as unknown as TopRoomStat[];
+
+  return {
+    totalRequests,
+    byStatus,
+    avgProcessingMinutes,
+    topRooms,
+  };
+}
+
+/**
+ * Exports all room-change requests with old/new room and approval timestamps
+ * as a UTF-8 BOM-prefixed CSV string.
+ */
+export function exportAnalyticsCsv(db: DatabaseSync): string {
+  const rows = db
+    .prepare(
+      `SELECT cr.id as request_id,
+              c.code as class_code,
+              cr.status as status,
+              COALESCE(old_r.code, cur_r.code) as old_room,
+              COALESCE(new_r.code, '') as new_room,
+              cr.created_at as created_at,
+              COALESCE(rc.applied_at, '') as applied_at
+       FROM change_requests cr
+       JOIN sessions s ON s.id = cr.session_id
+       JOIN classes c ON c.id = s.class_id
+       JOIN rooms cur_r ON cur_r.id = s.room_id
+       LEFT JOIN room_changes rc ON rc.request_id = cr.id
+       LEFT JOIN rooms old_r ON old_r.id = rc.old_room_id
+       LEFT JOIN rooms new_r ON new_r.id = rc.new_room_id
+       ORDER BY cr.created_at DESC, cr.id ASC`
+    )
+    .all() as Array<{
+    request_id: string;
+    class_code: string;
+    status: string;
+    old_room: string;
+    new_room: string;
+    created_at: string;
+    applied_at: string;
+  }>;
+
+  const header = "request_id,class_code,status,old_room,new_room,created_at,applied_at";
+  const dataLines = rows.map((row) =>
+    [
+      row.request_id,
+      row.class_code,
+      row.status,
+      row.old_room,
+      row.new_room,
+      row.created_at,
+      row.applied_at,
+    ]
+      .map((cell) => escapeCsvCell(String(cell ?? "")))
+      .join(",")
+  );
+
+  return `\uFEFF${[header, ...dataLines].join("\n")}`;
+}
+
+/** Lists recent audit log entries joined with actor name and email. */
+export function listAuditLogs(db: DatabaseSync, limit = 50): AuditLogRow[] {
+  const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(500, Math.floor(limit))) : 50;
+  return db
+    .prepare(
+      `SELECT al.id, al.actor_id, u.name as actor_name, u.email as actor_email,
+              al.action, al.target_type, al.target_id, al.detail_json, al.created_at
+       FROM audit_logs al
+       JOIN users u ON u.id = al.actor_id
+       ORDER BY al.created_at DESC, al.rowid DESC
+       LIMIT ?`
+    )
+    .all(safeLimit) as unknown as AuditLogRow[];
+}
+
+/** Lists notification outbox jobs ordered from newest to oldest. */
+export function listOutboxJobs(db: DatabaseSync): OutboxJobRow[] {
+  return db
+    .prepare(
+      `SELECT o.id, o.room_change_id, o.status, o.attempts, o.last_error, o.next_retry_at, o.created_at,
+              c.code as class_code, old_r.code as old_room_code, new_r.code as new_room_code
+       FROM outbox o
+       LEFT JOIN room_changes rc ON rc.id = o.room_change_id
+       LEFT JOIN sessions s ON s.id = rc.session_id
+       LEFT JOIN classes c ON c.id = s.class_id
+       LEFT JOIN rooms old_r ON old_r.id = rc.old_room_id
+       LEFT JOIN rooms new_r ON new_r.id = rc.new_room_id
+       ORDER BY o.created_at DESC, o.rowid DESC`
+    )
+    .all() as unknown as OutboxJobRow[];
+}
+
+/**
+ * Retries all PENDING/FAILED outbox jobs idempotently via `processOutbox`
+ * and records a `RETRY_OUTBOX` audit log entry.
+ */
+export function retryFailedOutbox(
+  db: DatabaseSync,
+  adminId: string
+): { processed: number; failed: number } {
+  const result = processOutbox(db);
+  recordAuditLog(db, adminId, "RETRY_OUTBOX", "outbox", "batch", result);
+  return result;
 }

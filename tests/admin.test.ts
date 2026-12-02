@@ -17,17 +17,23 @@ import {
   authenticateUser,
   createChangeRequest,
   findEligibleRooms,
+  requestRevision,
 } from "@/lib/services/roomshift";
 import {
   commitCsvImport,
   createMaintenanceWindow,
   createUser,
+  exportAnalyticsCsv,
+  getAnalyticsSummary,
   getSystemSettings,
   listAcademics,
+  listAuditLogs,
   listInfrastructure,
   listMaintenanceWindows,
+  listOutboxJobs,
   listUsers,
   previewCsvImport,
+  retryFailedOutbox,
   toggleRoomActive,
   toggleUserActive,
   updateSystemSettings,
@@ -45,6 +51,10 @@ import {
 import { POST as coordinatorApprovePost } from "@/app/api/coordinator/requests/[id]/approve/route";
 import { GET as adminUsersGet, POST as adminUsersPost } from "@/app/api/admin/users/route";
 import { GET as adminSettingsGet, PUT as adminSettingsPut } from "@/app/api/admin/settings/route";
+import { GET as adminAnalyticsGet } from "@/app/api/admin/analytics/route";
+import { GET as adminAuditLogsGet } from "@/app/api/admin/audit-logs/route";
+import { GET as adminOutboxGet } from "@/app/api/admin/outbox/route";
+import { POST as adminOutboxRetryPost } from "@/app/api/admin/outbox/retry/route";
 
 let mockSessionUser: SessionUser | null = null;
 
@@ -1089,5 +1099,291 @@ describe("US-26 User & Role Management and US-27 System Settings (Task 4)", () =
       .all() as Array<{ action: string; target_type: string; target_id: string }>;
     expect(logs).toHaveLength(2);
     expect(logs[0]?.action).toBe("UPDATE_SYSTEM_SETTINGS");
+  });
+});
+
+describe("US-28 Analytics & CSV Export and US-29 Audit Logs & Outbox Monitor/Retry (Task 5)", () => {
+  const openDbs: DatabaseSync[] = [];
+
+  function setupSeededDb(): DatabaseSync {
+    const db = createDb(":memory:");
+    seedDatabase(db);
+    openDbs.push(db);
+    return db;
+  }
+
+  afterEach(() => {
+    mockSessionUser = null;
+    while (openDbs.length > 0) {
+      openDbs.pop()?.close();
+    }
+  });
+
+  it("US-28: getAnalyticsSummary computes totalRequests, byStatus, avgProcessingMinutes, and topRooms", () => {
+    const db = setupSeededDb();
+
+    expect(getAnalyticsSummary(db)).toEqual({
+      totalRequests: 0,
+      byStatus: {
+        PENDING: 0,
+        NEEDS_REVISION: 0,
+        APPROVED: 0,
+      },
+      avgProcessingMinutes: 0,
+      topRooms: [],
+    });
+
+    // req1: APPROVED (ses-1 -> r-201)
+    const req1 = createChangeRequest(db, "u-lec-1", {
+      sessionId: "ses-1",
+      reason: "Phòng thiếu sức chứa cho lớp 40 sinh viên",
+      studentCount: 40,
+      requiredFeatures: ["PROJECTOR"],
+    }) as { id: string };
+    approveChangeRequest(db, "u-coord-1", req1.id, "r-201");
+
+    // Set deterministic timestamps on req1 so avgProcessingMinutes = 30
+    db.prepare("UPDATE change_requests SET created_at = ? WHERE id = ?").run(
+      "2026-12-02T01:00:00.000Z",
+      req1.id
+    );
+    db.prepare("UPDATE room_changes SET applied_at = ? WHERE request_id = ?").run(
+      "2026-12-02T01:30:00.000Z",
+      req1.id
+    );
+
+    // req2: NEEDS_REVISION (ses-2)
+    const req2 = createChangeRequest(db, "u-lec-2", {
+      sessionId: "ses-2",
+      reason: "Cần phòng có thêm thiết bị âm thanh",
+      studentCount: 35,
+      requiredFeatures: ["PROJECTOR"],
+    }) as { id: string };
+    requestRevision(db, "u-coord-1", req2.id, "Vui lòng nêu rõ lý do");
+
+    // req3: PENDING (ses-3)
+    createChangeRequest(db, "u-lec-1", {
+      sessionId: "ses-3",
+      reason: "Cần phòng lớn hơn cho buổi ôn tập",
+      studentCount: 45,
+      requiredFeatures: ["PROJECTOR"],
+    });
+
+    const summary = getAnalyticsSummary(db);
+    expect(summary.totalRequests).toBe(3);
+    expect(summary.byStatus).toEqual({
+      PENDING: 1,
+      NEEDS_REVISION: 1,
+      APPROVED: 1,
+    });
+    expect(summary.avgProcessingMinutes).toBe(30);
+    expect(summary.topRooms).toEqual([
+      {
+        roomId: "r-201",
+        roomCode: "A1.201",
+        building: "Tòa A1",
+        count: 1,
+      },
+    ]);
+  });
+
+  it("US-28: exportAnalyticsCsv returns UTF-8 BOM, required headers, and request rows", () => {
+    const db = setupSeededDb();
+
+    const req1 = createChangeRequest(db, "u-lec-1", {
+      sessionId: "ses-1",
+      reason: "Cần đổi sang phòng lớn hơn",
+      studentCount: 40,
+      requiredFeatures: ["PROJECTOR"],
+    }) as { id: string };
+    approveChangeRequest(db, "u-coord-1", req1.id, "r-201");
+
+    const req2 = createChangeRequest(db, "u-lec-2", {
+      sessionId: "ses-2",
+      reason: "Phòng bị hỏng máy chiếu",
+      studentCount: 35,
+      requiredFeatures: ["PROJECTOR"],
+    }) as { id: string };
+
+    const csv = exportAnalyticsCsv(db);
+    expect(csv.startsWith("\uFEFF")).toBe(true);
+
+    const lines = csv.slice(1).trim().split(/\r?\n/);
+    expect(lines[0]).toBe("request_id,class_code,status,old_room,new_room,created_at,applied_at");
+    expect(lines).toHaveLength(3);
+
+    const approvedRow = lines.find((l) => l.startsWith(`${req1.id},`));
+    expect(approvedRow).toBeDefined();
+    expect(approvedRow).toContain(",SE1801,APPROVED,A1.101,A1.201,");
+
+    const pendingRow = lines.find((l) => l.startsWith(`${req2.id},`));
+    expect(pendingRow).toBeDefined();
+    expect(pendingRow).toContain(",SE1802,PENDING,A1.102,,");
+  });
+
+  it("US-28: /api/admin/analytics allows ADMIN and COORDINATOR, supports ?format=csv, and rejects LECTURER/STUDENT with 403", async () => {
+    mockSessionUser = null;
+    expect((await adminAnalyticsGet(new Request("http://localhost/api/admin/analytics"))).status).toBe(401);
+
+    for (const role of ["LECTURER", "STUDENT"] as const) {
+      mockSessionUser = {
+        id: role === "LECTURER" ? "u-lec-1" : "u-stu-1",
+        name: "Test User",
+        email: `${role.toLowerCase()}@roomshift.edu.vn`,
+        role,
+      };
+      const res = await adminAnalyticsGet(new Request("http://localhost/api/admin/analytics"));
+      expect(res.status).toBe(403);
+    }
+
+    for (const role of ["COORDINATOR", "ADMIN"] as const) {
+      mockSessionUser = {
+        id: role === "COORDINATOR" ? "u-coord-1" : "u-admin-1",
+        name: "Allowed User",
+        email: `${role.toLowerCase()}@roomshift.edu.vn`,
+        role,
+      };
+      const jsonRes = await adminAnalyticsGet(new Request("http://localhost/api/admin/analytics"));
+      expect(jsonRes.status).toBe(200);
+      const jsonBody = (await jsonRes.json()) as {
+        summary: {
+          totalRequests: number;
+          byStatus: { PENDING: number; NEEDS_REVISION: number; APPROVED: number };
+          avgProcessingMinutes: number;
+          topRooms: unknown[];
+        };
+      };
+      expect(jsonBody.summary).toBeDefined();
+      expect(typeof jsonBody.summary.totalRequests).toBe("number");
+      expect(jsonBody.summary.byStatus).toBeDefined();
+
+      const csvRes = await adminAnalyticsGet(
+        new Request("http://localhost/api/admin/analytics?format=csv")
+      );
+      expect(csvRes.status).toBe(200);
+      expect(csvRes.headers.get("content-type")).toContain("text/csv");
+      const csvBytes = new Uint8Array(await csvRes.arrayBuffer());
+      expect(Array.from(csvBytes.slice(0, 3))).toEqual([0xef, 0xbb, 0xbf]);
+      const csvBody = new TextDecoder("utf-8", { ignoreBOM: true }).decode(csvBytes);
+      expect(csvBody.startsWith("\uFEFF")).toBe(true);
+      expect(csvBody).toContain("request_id,class_code,status,old_room,new_room,created_at,applied_at");
+    }
+  });
+
+  it("US-29: listAuditLogs joins actor user details, listOutboxJobs lists outbox rows, and retryFailedOutbox retries without duplicating notifications", () => {
+    const db = setupSeededDb();
+
+    // Generate audit log entries
+    upsertCampus(db, "u-admin-1", { name: "Cơ sở Audit Test", address: "123 Đường Test" });
+    updateSystemSettings(db, "u-admin-1", { minLeadHours: 5 });
+
+    const allLogs = listAuditLogs(db);
+    expect(allLogs.length).toBeGreaterThanOrEqual(2);
+    expect(allLogs[0]?.action).toBe("UPDATE_SYSTEM_SETTINGS");
+    expect(allLogs[0]?.actor_name).toBe("Quản trị viên Hệ thống");
+    expect(allLogs[0]?.actor_email).toBe("admin1@roomshift.edu.vn");
+
+    const limitedLogs = listAuditLogs(db, 1);
+    expect(limitedLogs).toHaveLength(1);
+
+    // Create and approve a request -> creates room_changes, outbox, and notifications
+    const req1 = createChangeRequest(db, "u-lec-1", {
+      sessionId: "ses-1",
+      reason: "Phòng thiếu chỗ ngồi",
+      studentCount: 40,
+      requiredFeatures: ["PROJECTOR"],
+    }) as { id: string };
+    approveChangeRequest(db, "u-coord-1", req1.id, "r-201");
+
+    const roomChange = db
+      .prepare("SELECT id FROM room_changes WHERE request_id = ?")
+      .get(req1.id) as { id: string };
+
+    // Simulate a previously failed outbox row even though notifications were already written for u-stu-1
+    db.prepare(
+      `UPDATE outbox
+       SET status = 'FAILED', attempts = 1, last_error = 'Simulated transport error', next_retry_at = ?
+       WHERE room_change_id = ?`
+    ).run("2026-12-02T02:00:00.000Z", roomChange.id);
+
+    const jobsBefore = listOutboxJobs(db);
+    expect(jobsBefore).toHaveLength(1);
+    expect(jobsBefore[0]).toMatchObject({
+      room_change_id: roomChange.id,
+      status: "FAILED",
+      attempts: 1,
+      last_error: "Simulated transport error",
+      next_retry_at: "2026-12-02T02:00:00.000Z",
+    });
+
+    const enrolledCount = (
+      db.prepare("SELECT COUNT(*) as count FROM enrollments WHERE class_id = 'cls-1'").get() as {
+        count: number;
+      }
+    ).count;
+
+    const retryResult = retryFailedOutbox(db, "u-admin-1");
+    expect(retryResult).toEqual({ processed: 1, failed: 0 });
+
+    const jobsAfter = listOutboxJobs(db);
+    expect(jobsAfter[0]?.status).toBe("SENT");
+    expect(jobsAfter[0]?.last_error).toBeNull();
+
+    // Notifications must not be duplicated (cls-1 has 2 students: u-stu-1, u-stu-2)
+    const notifCount = (
+      db
+        .prepare("SELECT COUNT(*) as count FROM notifications WHERE room_change_id = ?")
+        .get(roomChange.id) as { count: number }
+    ).count;
+    expect(notifCount).toBe(enrolledCount);
+
+    // Retry audit log recorded
+    const retryAudit = db
+      .prepare("SELECT action, actor_id, target_type FROM audit_logs WHERE action = 'RETRY_OUTBOX'")
+      .get() as { action: string; actor_id: string; target_type: string } | undefined;
+    expect(retryAudit).toEqual({
+      action: "RETRY_OUTBOX",
+      actor_id: "u-admin-1",
+      target_type: "outbox",
+    });
+  });
+
+  it("US-29: /api/admin/audit-logs, /api/admin/outbox, and /api/admin/outbox/retry enforce ADMIN-only access", async () => {
+    mockSessionUser = null;
+    expect((await adminAuditLogsGet(new Request("http://localhost/api/admin/audit-logs"))).status).toBe(401);
+    expect((await adminOutboxGet()).status).toBe(401);
+    expect((await adminOutboxRetryPost()).status).toBe(401);
+
+    mockSessionUser = {
+      id: "u-coord-1",
+      name: "Lê Minh Điều Phối",
+      email: "coordinator1@roomshift.edu.vn",
+      role: "COORDINATOR",
+    };
+    expect((await adminAuditLogsGet(new Request("http://localhost/api/admin/audit-logs"))).status).toBe(403);
+    expect((await adminOutboxGet()).status).toBe(403);
+    expect((await adminOutboxRetryPost()).status).toBe(403);
+
+    mockSessionUser = {
+      id: "u-admin-1",
+      name: "Quản trị viên Hệ thống",
+      email: "admin1@roomshift.edu.vn",
+      role: "ADMIN",
+    };
+    const logsRes = await adminAuditLogsGet(new Request("http://localhost/api/admin/audit-logs?limit=10"));
+    expect(logsRes.status).toBe(200);
+    const logsBody = (await logsRes.json()) as { auditLogs: unknown[] };
+    expect(Array.isArray(logsBody.auditLogs)).toBe(true);
+
+    const outboxRes = await adminOutboxGet();
+    expect(outboxRes.status).toBe(200);
+    const outboxBody = (await outboxRes.json()) as { jobs: unknown[] };
+    expect(Array.isArray(outboxBody.jobs)).toBe(true);
+
+    const retryRes = await adminOutboxRetryPost();
+    expect(retryRes.status).toBe(200);
+    const retryBody = (await retryRes.json()) as { processed: number; failed: number };
+    expect(typeof retryBody.processed).toBe("number");
+    expect(typeof retryBody.failed).toBe("number");
   });
 });
