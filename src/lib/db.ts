@@ -18,13 +18,14 @@ export function initSchema(db: DatabaseSync): void {
       name TEXT NOT NULL,
       email TEXT NOT NULL UNIQUE,
       password_hash TEXT NOT NULL,
-      role TEXT NOT NULL CHECK (role IN ('LECTURER', 'COORDINATOR', 'STUDENT'))
+      role TEXT NOT NULL CHECK (role IN ('LECTURER', 'COORDINATOR', 'STUDENT', 'ADMIN'))
     );
 
     CREATE TABLE IF NOT EXISTS campuses (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
-      address TEXT NOT NULL
+      address TEXT NOT NULL,
+      is_active INTEGER NOT NULL DEFAULT 1
     );
 
     CREATE TABLE IF NOT EXISTS rooms (
@@ -75,7 +76,7 @@ export function initSchema(db: DatabaseSync): void {
       reason TEXT NOT NULL,
       student_count INTEGER NOT NULL CHECK (student_count > 0),
       required_features_json TEXT NOT NULL DEFAULT '[]',
-      status TEXT NOT NULL CHECK (status IN ('PENDING', 'NEEDS_REVISION', 'APPROVED')),
+      status TEXT NOT NULL CHECK (status IN ('PENDING', 'NEEDS_REVISION', 'APPROVED', 'REJECTED')),
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       version INTEGER NOT NULL DEFAULT 1
@@ -132,14 +133,116 @@ export function initSchema(db: DatabaseSync): void {
       directions_text TEXT NOT NULL,
       UNIQUE (campus_id, building, floor)
     );
+
+    CREATE TABLE IF NOT EXISTS user_notifications (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      request_id TEXT REFERENCES change_requests(id) ON DELETE CASCADE,
+      event_type TEXT NOT NULL,
+      title TEXT NOT NULL,
+      message TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      read_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS room_maintenances (
+      id TEXT PRIMARY KEY,
+      room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+      start_time TEXT NOT NULL,
+      end_time TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      created_by TEXT NOT NULL REFERENCES users(id),
+      created_at TEXT NOT NULL,
+      is_active INTEGER NOT NULL DEFAULT 1
+    );
   `);
+
+  migrateExistingSchema(db);
+}
+
+function migrateExistingSchema(db: DatabaseSync): void {
+  // Ensure campuses has is_active column for soft-delete (US-22)
+  const campusCols = db.prepare("PRAGMA table_info(campuses)").all() as Array<{ name: string }>;
+  if (!campusCols.some((c) => c.name === "is_active")) {
+    db.exec("ALTER TABLE campuses ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1");
+  }
+
+  // Upgrade users table CHECK constraint if existing DB lacks 'ADMIN'
+  const usersSqlRow = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'")
+    .get() as { sql?: string } | undefined;
+  if (usersSqlRow?.sql && !usersSqlRow.sql.includes("'ADMIN'")) {
+    db.exec("PRAGMA foreign_keys = OFF");
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      db.exec(`
+        CREATE TABLE users_new (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          email TEXT NOT NULL UNIQUE,
+          password_hash TEXT NOT NULL,
+          role TEXT NOT NULL CHECK (role IN ('LECTURER', 'COORDINATOR', 'STUDENT', 'ADMIN'))
+        );
+        INSERT INTO users_new (id, name, email, password_hash, role)
+        SELECT id, name, email, password_hash, role FROM users;
+        DROP TABLE users;
+        ALTER TABLE users_new RENAME TO users;
+      `);
+      db.exec("COMMIT");
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
+    } finally {
+      db.exec("PRAGMA foreign_keys = ON");
+    }
+  }
+
+  // Upgrade change_requests table CHECK constraint if existing DB lacks 'REJECTED'
+  const crSqlRow = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'change_requests'")
+    .get() as { sql?: string } | undefined;
+  if (crSqlRow?.sql && !crSqlRow.sql.includes("'REJECTED'")) {
+    db.exec("PRAGMA foreign_keys = OFF");
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      db.exec(`
+        CREATE TABLE change_requests_new (
+          id TEXT PRIMARY KEY,
+          session_id TEXT NOT NULL REFERENCES sessions(id),
+          requester_id TEXT NOT NULL REFERENCES users(id),
+          reason TEXT NOT NULL,
+          student_count INTEGER NOT NULL CHECK (student_count > 0),
+          required_features_json TEXT NOT NULL DEFAULT '[]',
+          status TEXT NOT NULL CHECK (status IN ('PENDING', 'NEEDS_REVISION', 'APPROVED', 'REJECTED')),
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          version INTEGER NOT NULL DEFAULT 1
+        );
+        INSERT INTO change_requests_new (id, session_id, requester_id, reason, student_count, required_features_json, status, created_at, updated_at, version)
+        SELECT id, session_id, requester_id, reason, student_count, required_features_json, status, created_at, updated_at, version FROM change_requests;
+        DROP TABLE change_requests;
+        ALTER TABLE change_requests_new RENAME TO change_requests;
+      `);
+      db.exec("COMMIT");
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
+    } finally {
+      db.exec("PRAGMA foreign_keys = ON");
+    }
+  }
 }
 
 export function seedDatabase(db: DatabaseSync): void {
-  const existing = db.prepare("SELECT COUNT(*) as count FROM users").get() as { count: number };
-  if (existing.count > 0) return;
-
   const pwHash = hashPassword("RoomShift@2026");
+  const existing = db.prepare("SELECT COUNT(*) as count FROM users").get() as { count: number };
+  if (existing.count > 0) {
+    // Ensure Admin demo account exists on upgraded databases
+    db.prepare(
+      "INSERT OR IGNORE INTO users (id, name, email, password_hash, role) VALUES (?, ?, ?, ?, ?)"
+    ).run("u-admin-1", "Quản Trị Hệ Thống", "admin1@roomshift.edu.vn", pwHash, "ADMIN");
+    return;
+  }
 
   db.exec("BEGIN IMMEDIATE");
   try {
@@ -153,6 +256,7 @@ export function seedDatabase(db: DatabaseSync): void {
     insertUser.run("u-stu-1", "Hoàng Sinh Viên (SE1801)", "student1@roomshift.edu.vn", pwHash, "STUDENT");
     insertUser.run("u-stu-2", "Võ Sinh Viên (SE1801)", "student2@roomshift.edu.vn", pwHash, "STUDENT");
     insertUser.run("u-stu-3", "Đặng Sinh Viên (SE1802)", "student3@roomshift.edu.vn", pwHash, "STUDENT");
+    insertUser.run("u-admin-1", "Quản Trị Hệ Thống", "admin1@roomshift.edu.vn", pwHash, "ADMIN");
 
     const insertCampus = db.prepare("INSERT INTO campuses (id, name, address) VALUES (?, ?, ?)");
     insertCampus.run("c-1", "Cơ sở 1 - Quận 1", "268 Lý Thường Kiệt, Quận 10, TP.HCM");

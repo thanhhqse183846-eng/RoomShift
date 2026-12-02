@@ -1,9 +1,19 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CheckCircle2, Filter, RefreshCw, Search, MessageSquareWarning } from "lucide-react";
+import { Bell, Check, CheckCircle2, Filter, RefreshCw, Search, MessageSquareWarning, XCircle } from "lucide-react";
 import { StatusBadge } from "./StatusBadge";
-import { formatDate, formatTimeRange } from "@/lib/format";
+import { formatDate, formatDateTime, formatTimeRange } from "@/lib/format";
+
+interface RoleNotification {
+  id: string;
+  request_id: string | null;
+  event_type: string;
+  title: string;
+  message: string;
+  created_at: string;
+  read_at: string | null;
+}
 
 interface Campus {
   id: string;
@@ -39,6 +49,7 @@ interface EligibleRoom {
 export function CoordinatorDashboard() {
   const [requests, setRequests] = useState<CoordRequest[]>([]);
   const [campuses, setCampuses] = useState<Campus[]>([]);
+  const [notifications, setNotifications] = useState<RoleNotification[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -55,6 +66,8 @@ export function CoordinatorDashboard() {
 
   const [revisionComment, setRevisionComment] = useState("");
   const [showRevisionForm, setShowRevisionForm] = useState(false);
+  const [rejectReason, setRejectReason] = useState("");
+  const [showRejectForm, setShowRejectForm] = useState(false);
 
   const detailDialogRef = useRef<HTMLDialogElement>(null);
 
@@ -67,15 +80,20 @@ export function CoordinatorDashboard() {
       if (filterCampus) params.set("campusId", filterCampus);
       if (filterStatus) params.set("status", filterStatus);
 
-      const [reqRes, cmpRes] = await Promise.all([
+      const [reqRes, cmpRes, ntfRes] = await Promise.all([
         fetch(`/api/coordinator/requests?${params.toString()}`),
         fetch("/api/campuses"),
+        fetch("/api/notifications"),
       ]);
       if (!reqRes.ok || !cmpRes.ok) throw new Error("Không thể tải danh sách yêu cầu");
       const reqData = await reqRes.json();
       const cmpData = await cmpRes.json();
       setRequests(reqData.requests);
       setCampuses(cmpData.campuses);
+      if (ntfRes.ok) {
+        const ntfData = await ntfRes.json();
+        setNotifications(ntfData.notifications ?? []);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Đã xảy ra lỗi");
     } finally {
@@ -109,6 +127,8 @@ export function CoordinatorDashboard() {
     setActionError(null);
     setShowRevisionForm(false);
     setRevisionComment("");
+    setShowRejectForm(false);
+    setRejectReason("");
     detailDialogRef.current?.showModal();
     if (req.status === "PENDING") {
       await searchRooms(req.id);
@@ -167,8 +187,77 @@ export function CoordinatorDashboard() {
     }
   }
 
+  async function handleReject(e: React.FormEvent) {
+    e.preventDefault();
+    if (!activeReq) return;
+    setSubmitting(true);
+    setActionError(null);
+    try {
+      const res = await fetch(`/api/coordinator/requests/${activeReq.id}/reject`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: rejectReason }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setActionError(data.error ?? "Không thể từ chối yêu cầu");
+        return;
+      }
+      detailDialogRef.current?.close();
+      await loadRequests();
+    } catch {
+      setActionError("Lỗi kết nối khi từ chối yêu cầu");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleMarkNotificationRead(notifId: string) {
+    const res = await fetch(`/api/notifications/${notifId}/read`, { method: "PATCH" });
+    if (res.ok) {
+      await loadRequests();
+    }
+  }
+
   return (
     <div className="space-y-6">
+      <section aria-labelledby="coord-notif-heading" className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+        <h2 id="coord-notif-heading" className="mb-3 flex items-center gap-2 text-base font-bold text-slate-900">
+          <Bell className="h-4 w-4 text-blue-600" aria-hidden="true" />
+          Thông báo điều phối ({notifications.filter((n) => !n.read_at).length} chưa đọc)
+        </h2>
+        {notifications.length === 0 ? (
+          <p className="text-sm text-slate-500">Chưa có thông báo yêu cầu mới hoặc yêu cầu gửi lại.</p>
+        ) : (
+          <div className="space-y-2">
+            {notifications.slice(0, 6).map((ntf) => (
+              <div
+                key={ntf.id}
+                className={`flex flex-col justify-between gap-2 rounded-lg border p-3 sm:flex-row sm:items-center ${
+                  ntf.read_at ? "border-slate-200 bg-white" : "border-blue-300 bg-blue-50"
+                }`}
+              >
+                <div className="space-y-0.5">
+                  <p className="text-sm font-bold text-slate-900">{ntf.title}</p>
+                  <p className="text-xs text-slate-700">{ntf.message}</p>
+                  <p className="text-[11px] text-slate-500">{formatDateTime(ntf.created_at)}</p>
+                </div>
+                {!ntf.read_at && (
+                  <button
+                    type="button"
+                    onClick={() => void handleMarkNotificationRead(ntf.id)}
+                    className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700"
+                  >
+                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                    Đã đọc
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
       <section aria-labelledby="coord-filter-heading" className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
         <div className="mb-3 flex items-center justify-between">
           <h2 id="coord-filter-heading" className="flex items-center gap-2 text-base font-bold text-slate-900">
@@ -230,6 +319,7 @@ export function CoordinatorDashboard() {
               <option value="PENDING">Đang chờ (PENDING)</option>
               <option value="NEEDS_REVISION">Cần bổ sung (NEEDS_REVISION)</option>
               <option value="APPROVED">Đã duyệt (APPROVED)</option>
+              <option value="REJECTED">Từ chối (REJECTED)</option>
             </select>
           </div>
         </search>
@@ -420,22 +510,64 @@ export function CoordinatorDashboard() {
                       <button
                         type="submit"
                         disabled={submitting}
-                        className="min-h-10 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white"
+                        className="min-h-10 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white"
                       >
                         Gửi yêu cầu bổ sung
                       </button>
                     </div>
                   </form>
+                ) : showRejectForm ? (
+                  <form onSubmit={handleReject} className="space-y-2 border-t border-slate-200 pt-3">
+                    <label htmlFor="coord-rej-reason" className="block text-sm font-medium text-slate-700">
+                      Lý do từ chối yêu cầu <span className="text-rose-600">*</span>
+                    </label>
+                    <textarea
+                      id="coord-rej-reason"
+                      required
+                      minLength={3}
+                      rows={2}
+                      value={rejectReason}
+                      onChange={(e) => setRejectReason(e.target.value)}
+                      placeholder="Nhập lý do từ chối..."
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    />
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowRejectForm(false)}
+                        className="min-h-10 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold"
+                      >
+                        Hủy
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={submitting}
+                        className="min-h-10 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white"
+                      >
+                        Xác nhận từ chối
+                      </button>
+                    </div>
+                  </form>
                 ) : (
-                  <div className="flex justify-between border-t border-slate-200 pt-3">
-                    <button
-                      type="button"
-                      onClick={() => setShowRevisionForm(true)}
-                      className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-rose-300 bg-rose-50 px-4 py-2 text-sm font-semibold text-rose-800 hover:bg-rose-100"
-                    >
-                      <MessageSquareWarning className="h-4 w-4" aria-hidden="true" />
-                      Yêu cầu bổ sung
-                    </button>
+                  <div className="flex flex-wrap justify-between gap-2 border-t border-slate-200 pt-3">
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowRevisionForm(true)}
+                        className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900 hover:bg-amber-100"
+                      >
+                        <MessageSquareWarning className="h-4 w-4" aria-hidden="true" />
+                        Yêu cầu bổ sung
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowRejectForm(true)}
+                        className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-800 hover:bg-rose-100"
+                      >
+                        <XCircle className="h-4 w-4" aria-hidden="true" />
+                        Từ chối
+                      </button>
+                    </div>
                     <button
                       type="button"
                       onClick={() => detailDialogRef.current?.close()}

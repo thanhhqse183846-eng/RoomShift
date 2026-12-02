@@ -7,7 +7,7 @@ export interface AuthUser {
   id: string;
   name: string;
   email: string;
-  role: "LECTURER" | "COORDINATOR" | "STUDENT";
+  role: "LECTURER" | "COORDINATOR" | "STUDENT" | "ADMIN";
 }
 
 const DEMO_ACCOUNTS = [
@@ -15,6 +15,7 @@ const DEMO_ACCOUNTS = [
   { label: "Điều phối viên 1 (Lê Minh)", email: "coordinator1@roomshift.edu.vn", role: "COORDINATOR" },
   { label: "Sinh viên 1 (Lớp SE1801)", email: "student1@roomshift.edu.vn", role: "STUDENT" },
   { label: "Sinh viên 3 (Lớp SE1802)", email: "student3@roomshift.edu.vn", role: "STUDENT" },
+  { label: "Quản trị viên (Admin)", email: "admin1@roomshift.edu.vn", role: "ADMIN" },
 ];
 
 export function LoginView({ onSuccess }: { onSuccess: (user: AuthUser) => void }) {

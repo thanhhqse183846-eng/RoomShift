@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckCircle2, Clock, AlertTriangle } from "lucide-react";
+import { CheckCircle2, Clock, AlertTriangle, XCircle } from "lucide-react";
 
 const STATUS_MAP: Record<
   string,
@@ -20,6 +20,11 @@ const STATUS_MAP: Record<
     label: "Đã duyệt (APPROVED)",
     classes: "bg-emerald-50 text-emerald-900 border-emerald-300",
     Icon: CheckCircle2,
+  },
+  REJECTED: {
+    label: "Từ chối (REJECTED)",
+    classes: "bg-slate-100 text-slate-800 border-slate-300",
+    Icon: XCircle,
   },
 };
 

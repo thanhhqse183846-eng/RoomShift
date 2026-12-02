@@ -1,9 +1,19 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Calendar, Plus, RefreshCw, FileEdit, Send } from "lucide-react";
+import { Bell, Calendar, Check, Plus, RefreshCw, FileEdit, Send } from "lucide-react";
 import { StatusBadge } from "./StatusBadge";
-import { FEATURE_OPTIONS, formatDate, formatTimeRange } from "@/lib/format";
+import { FEATURE_OPTIONS, formatDate, formatDateTime, formatTimeRange } from "@/lib/format";
+
+interface RoleNotification {
+  id: string;
+  request_id: string | null;
+  event_type: string;
+  title: string;
+  message: string;
+  created_at: string;
+  read_at: string | null;
+}
 
 interface LecturerSession {
   id: string;
@@ -44,6 +54,7 @@ interface RequestDetail extends LecturerRequest {
 export function LecturerDashboard() {
   const [sessions, setSessions] = useState<LecturerSession[]>([]);
   const [requests, setRequests] = useState<LecturerRequest[]>([]);
+  const [notifications, setNotifications] = useState<RoleNotification[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -66,9 +77,10 @@ export function LecturerDashboard() {
     setLoading(true);
     setError(null);
     try {
-      const [sesRes, reqRes] = await Promise.all([
+      const [sesRes, reqRes, ntfRes] = await Promise.all([
         fetch("/api/lecturer/sessions"),
         fetch("/api/lecturer/requests"),
+        fetch("/api/notifications"),
       ]);
       if (!sesRes.ok || !reqRes.ok) {
         throw new Error("Không thể tải dữ liệu giảng dạy");
@@ -77,6 +89,10 @@ export function LecturerDashboard() {
       const reqData = await reqRes.json();
       setSessions(sesData.sessions);
       setRequests(reqData.requests);
+      if (ntfRes.ok) {
+        const ntfData = await ntfRes.json();
+        setNotifications(ntfData.notifications ?? []);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Đã xảy ra lỗi");
     } finally {
@@ -169,6 +185,13 @@ export function LecturerDashboard() {
     }
   }
 
+  async function handleMarkNotificationRead(notifId: string) {
+    const res = await fetch(`/api/notifications/${notifId}/read`, { method: "PATCH" });
+    if (res.ok) {
+      await loadData();
+    }
+  }
+
   function toggleFeature(code: string, list: string[], setter: (v: string[]) => void) {
     setter(list.includes(code) ? list.filter((c) => c !== code) : [...list, code]);
   }
@@ -199,6 +222,67 @@ export function LecturerDashboard() {
 
   return (
     <div className="space-y-8">
+      <section aria-labelledby="lec-notif-heading">
+        <div className="mb-3 flex items-center justify-between">
+          <h2 id="lec-notif-heading" className="flex items-center gap-2 text-lg font-bold text-slate-900">
+            <Bell className="h-5 w-5 text-blue-600" aria-hidden="true" />
+            Thông báo của giảng viên ({notifications.filter((n) => !n.read_at).length} chưa đọc)
+          </h2>
+          <button
+            type="button"
+            onClick={() => void loadData()}
+            className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            Làm mới
+          </button>
+        </div>
+
+        {notifications.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-slate-300 bg-white p-5 text-center text-sm text-slate-500">
+            Chưa có thông báo xử lý yêu cầu nào.
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {notifications.map((ntf) => (
+              <div
+                key={ntf.id}
+                className={`flex flex-col justify-between gap-3 rounded-xl border p-4 sm:flex-row sm:items-center ${
+                  ntf.read_at ? "border-slate-200 bg-white" : "border-blue-300 bg-blue-50"
+                }`}
+              >
+                <div className="space-y-0.5">
+                  <p className="font-bold text-slate-900">{ntf.title}</p>
+                  <p className="text-sm text-slate-700">{ntf.message}</p>
+                  <p className="text-xs text-slate-500">{formatDateTime(ntf.created_at)}</p>
+                </div>
+                <div className="flex shrink-0 flex-wrap gap-2">
+                  {ntf.request_id && (
+                    <button
+                      type="button"
+                      onClick={() => void openDetailModal(ntf.request_id!)}
+                      className="min-h-10 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
+                    >
+                      Xem yêu cầu
+                    </button>
+                  )}
+                  {!ntf.read_at && (
+                    <button
+                      type="button"
+                      onClick={() => void handleMarkNotificationRead(ntf.id)}
+                      className="inline-flex min-h-10 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
+                    >
+                      <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                      Đã đọc
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
       <section aria-labelledby="lec-sessions-heading">
         <div className="mb-3 flex items-center justify-between">
           <h2 id="lec-sessions-heading" className="flex items-center gap-2 text-lg font-bold text-slate-900">

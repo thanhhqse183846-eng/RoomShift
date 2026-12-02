@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Bell, Calendar, Check, MapPin, RefreshCw } from "lucide-react";
-import { formatDate, formatTimeRange } from "@/lib/format";
+import { formatDate, formatDateTime, formatTimeRange } from "@/lib/format";
 
 interface StudentSession {
   id: string;
@@ -35,11 +35,21 @@ interface SessionDetail extends StudentSession {
     old_room_code: string;
     new_room_code: string;
     applied_at: string;
+    start_time: string;
+    end_time: string;
   }>;
+  changeCount?: number;
   mapAsset: {
     svg_or_image_url: string;
     directions_text: string;
   } | null;
+  fallbackDetails?: {
+    campusName: string;
+    campusAddress: string;
+    building: string;
+    floor: string;
+    roomCode: string;
+  };
   fallbackLocation: string;
 }
 
@@ -196,7 +206,7 @@ export function StudentDashboard() {
                   </div>
                   {ses.change_count > 0 && (
                     <span className="rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-900">
-                      Đã đổi phòng
+                      {ses.change_count > 1 ? `Đã đổi phòng (${ses.change_count} lần)` : "Đã đổi phòng"}
                     </span>
                   )}
                 </div>
@@ -248,12 +258,25 @@ export function StudentDashboard() {
             </p>
 
             {detail.changes.length > 0 && (
-              <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">
-                <p className="font-bold">Lịch sử đổi phòng:</p>
-                {detail.changes.map((c) => (
-                  <p key={c.id} className="text-xs">
-                    {c.old_room_code} → <strong>{c.new_room_code}</strong> (áp dụng lúc {c.applied_at.slice(0, 16).replace("T", " ")})
-                  </p>
+              <div className="space-y-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-950">
+                <p className="font-bold">
+                  Lịch sử đổi phòng ({detail.changes.length} lần — phòng hiện hành: {detail.current_room_code}):
+                </p>
+                {detail.changes.map((c, idx) => (
+                  <div key={c.id} className="rounded-md bg-white/80 px-2.5 py-1.5 text-xs">
+                    <p className="font-semibold text-slate-900">
+                      {idx === 0 ? "[Mới nhất] " : ""}
+                      Phòng cũ: <span className="line-through text-slate-500">{c.old_room_code}</span> → Phòng mới:{" "}
+                      <strong className="text-emerald-800">{c.new_room_code}</strong>
+                    </p>
+                    <p className="text-slate-600">
+                      Thời điểm phê duyệt: <strong>{formatDateTime(c.applied_at)}</strong>
+                    </p>
+                    <p className="text-slate-600">
+                      Áp dụng cho buổi học: <strong>{formatDate(c.start_time)}</strong> •{" "}
+                      <strong>{formatTimeRange(c.start_time, c.end_time)}</strong>
+                    </p>
+                  </div>
                 ))}
               </div>
             )}
@@ -271,9 +294,21 @@ export function StudentDashboard() {
                   <p className="text-sm text-slate-700">{detail.mapAsset.directions_text}</p>
                 </>
               ) : (
-                <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-                  <p className="font-semibold">Chưa có bản đồ chi tiết cho tầng này.</p>
-                  <p className="mt-1">Địa chỉ nội bộ: {detail.fallbackLocation}</p>
+                <div className="space-y-1 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+                  <p className="font-semibold">Chưa có sơ đồ chi tiết cho tầng này.</p>
+                  {detail.fallbackDetails ? (
+                    <ul className="mt-1 space-y-0.5 text-xs">
+                      <li>
+                        <strong>Cơ sở:</strong> {detail.fallbackDetails.campusName} ({detail.fallbackDetails.campusAddress})
+                      </li>
+                      <li>
+                        <strong>Tòa nhà:</strong> {detail.fallbackDetails.building} • <strong>Tầng:</strong>{" "}
+                        {detail.fallbackDetails.floor} • <strong>Phòng:</strong> {detail.fallbackDetails.roomCode}
+                      </li>
+                    </ul>
+                  ) : (
+                    <p className="mt-1">Địa chỉ nội bộ: {detail.fallbackLocation}</p>
+                  )}
                 </div>
               )}
             </div>
