@@ -6,6 +6,7 @@ import { LoginView, type AuthUser } from "@/components/LoginView";
 import { LecturerDashboard } from "@/components/LecturerDashboard";
 import { CoordinatorDashboard } from "@/components/CoordinatorDashboard";
 import { StudentDashboard } from "@/components/StudentDashboard";
+import { AdminDashboard } from "@/components/AdminDashboard";
 
 export default function HomePage() {
   const [user, setUser] = useState<AuthUser | null>(null);
@@ -35,7 +36,10 @@ export default function HomePage() {
         style={{ backgroundColor: "var(--rs-bg)" }}
       >
         <BrandMark size="lg" />
-        <div className="flex items-center gap-2 text-sm font-medium" style={{ color: "var(--rs-text-secondary)" }}>
+        <div
+          className="flex items-center gap-2 text-sm font-medium"
+          style={{ color: "var(--rs-text-secondary)" }}
+        >
           <span className="rs-live-dot" aria-hidden="true" />
           <span>Đang kiểm tra phiên đăng nhập...</span>
         </div>
@@ -53,6 +57,10 @@ export default function HomePage() {
 
   if (user.role === "COORDINATOR") {
     return <CoordinatorDashboard user={user} onLogout={() => void handleLogout()} />;
+  }
+
+  if (user.role === "ADMIN") {
+    return <AdminDashboard user={user} onLogout={() => void handleLogout()} />;
   }
 
   return <StudentDashboard user={user} onLogout={() => void handleLogout()} />;

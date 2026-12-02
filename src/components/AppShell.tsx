@@ -29,6 +29,11 @@ const ROLE_META: Record<AuthUser["role"], { label: string; accent: string; soft:
     accent: "var(--rs-emerald)",
     soft: "var(--rs-emerald-soft)",
   },
+  ADMIN: {
+    label: "Quản trị viên",
+    accent: "var(--rs-amber)",
+    soft: "var(--rs-amber-soft)",
+  },
 };
 
 function getInitials(name: string): string {

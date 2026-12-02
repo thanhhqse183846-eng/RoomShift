@@ -1,9 +1,9 @@
 import { z } from "zod";
 
-export const RoleSchema = z.enum(["LECTURER", "COORDINATOR", "STUDENT"]);
+export const RoleSchema = z.enum(["LECTURER", "COORDINATOR", "STUDENT", "ADMIN"]);
 export type Role = z.infer<typeof RoleSchema>;
 
-export const RequestStatusSchema = z.enum(["PENDING", "NEEDS_REVISION", "APPROVED"]);
+export const RequestStatusSchema = z.enum(["PENDING", "NEEDS_REVISION", "APPROVED", "REJECTED"]);
 export type RequestStatus = z.infer<typeof RequestStatusSchema>;
 
 export const LoginInputSchema = z.object({
@@ -36,4 +36,30 @@ export const CoordinatorFilterSchema = z.object({
   date: z.string().optional(),
   campusId: z.string().optional(),
   status: RequestStatusSchema.optional(),
+});
+
+export const RejectRequestSchema = z.object({
+  reason: z.string().trim().min(3, "Vui lòng nhập lý do từ chối").max(500),
+});
+
+export const CampusInputSchema = z.object({
+  name: z.string().trim().min(2, "Tên cơ sở cần tối thiểu 2 ký tự").max(120),
+  address: z.string().trim().min(3, "Địa chỉ cần tối thiểu 3 ký tự").max(250),
+});
+
+export const RoomInputSchema = z.object({
+  code: z.string().trim().min(2, "Mã phòng cần tối thiểu 2 ký tự").max(40),
+  campusId: z.string().min(1, "Vui lòng chọn cơ sở"),
+  building: z.string().trim().min(1, "Vui lòng nhập tòa nhà").max(60),
+  floor: z.string().trim().min(1, "Vui lòng nhập tầng").max(40),
+  capacity: z.number().int("Sức chứa phải là số nguyên").positive("Sức chứa phải lớn hơn 0").max(2000),
+  features: z.array(z.string().min(1)).default([]),
+});
+
+export const CreateMaintenanceSchema = z.object({
+  roomId: z.string().min(1, "Vui lòng chọn phòng"),
+  startTime: z.string().min(10, "Thời gian bắt đầu không hợp lệ"),
+  endTime: z.string().min(10, "Thời gian kết thúc không hợp lệ"),
+  reason: z.string().trim().min(3, "Vui lòng nhập lý do bảo trì").max(500),
+  confirmOverlap: z.boolean().optional().default(false),
 });

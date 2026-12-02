@@ -4,8 +4,11 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
   ArrowRight,
+  Bell,
   Building2,
   Calendar,
+  Check,
+  CheckCheck,
   CheckCircle2,
   ClipboardList,
   Clock,
@@ -21,7 +24,7 @@ import { AppShell, type NavItem } from "./AppShell";
 import type { AuthUser } from "./LoginView";
 import { SlideOverDrawer } from "./SlideOverDrawer";
 import { StatusBadge } from "./StatusBadge";
-import { FEATURE_OPTIONS, formatDate, formatTimeRange } from "@/lib/format";
+import { FEATURE_OPTIONS, formatDate, formatDateTime, formatTimeRange } from "@/lib/format";
 
 interface LecturerSession {
   id: string;
@@ -66,11 +69,22 @@ interface RequestDetail extends LecturerRequest {
   roomChange: { old_room_code: string; new_room_code: string; applied_at: string } | null;
 }
 
+interface RoleNotification {
+  id: string;
+  request_id: string | null;
+  type: string;
+  title: string;
+  message: string;
+  created_at: string;
+  read_at: string | null;
+}
+
 const ACTION_LABELS: Record<string, string> = {
   SUBMITTED: "Gửi yêu cầu mới",
   REQUESTED_REVISION: "Điều phối yêu cầu bổ sung",
   RESUBMITTED: "Giảng viên bổ sung & gửi lại",
   APPROVED: "Đã duyệt đổi phòng",
+  REJECTED: "Từ chối yêu cầu",
 };
 
 export function LecturerDashboard({
@@ -83,13 +97,14 @@ export function LecturerDashboard({
   const [activeNav, setActiveNav] = useState("sessions");
   const [sessions, setSessions] = useState<LecturerSession[]>([]);
   const [requests, setRequests] = useState<LecturerRequest[]>([]);
+  const [notifications, setNotifications] = useState<RoleNotification[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
+  const [dateFilter, setDateFilter] = useState<string>("");
 
-  // Create drawer state
   const [selectedSession, setSelectedSession] = useState<LecturerSession | null>(null);
   const [reason, setReason] = useState("");
   const [studentCount, setStudentCount] = useState("40");
@@ -97,7 +112,6 @@ export function LecturerDashboard({
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
-  // Detail & Revision drawer state
   const [detail, setDetail] = useState<RequestDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [revReason, setRevReason] = useState("");
@@ -108,17 +122,20 @@ export function LecturerDashboard({
     setLoading(true);
     setError(null);
     try {
-      const [sesRes, reqRes] = await Promise.all([
+      const [sesRes, reqRes, ntfRes] = await Promise.all([
         fetch("/api/lecturer/sessions"),
         fetch("/api/lecturer/requests"),
+        fetch("/api/notifications"),
       ]);
       if (!sesRes.ok || !reqRes.ok) {
         throw new Error("Không thể tải dữ liệu giảng dạy");
       }
       const sesData = await sesRes.json();
       const reqData = await reqRes.json();
-      setSessions(sesData.sessions);
-      setRequests(reqData.requests);
+      const ntfData = ntfRes.ok ? await ntfRes.json() : { notifications: [] };
+      setSessions(sesData.sessions ?? []);
+      setRequests(reqData.requests ?? []);
+      setNotifications(ntfData.notifications ?? []);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Đã xảy ra lỗi");
     } finally {
@@ -136,12 +153,23 @@ export function LecturerDashboard({
     return () => clearTimeout(t);
   }, [toast]);
 
+  const unreadCount = useMemo(
+    () => notifications.filter((n) => !n.read_at).length,
+    [notifications]
+  );
+
   const stats = useMemo(() => {
     const pending = requests.filter((r) => r.status === "PENDING").length;
     const revision = requests.filter((r) => r.status === "NEEDS_REVISION").length;
     const approved = requests.filter((r) => r.status === "APPROVED").length;
-    return { totalSessions: sessions.length, pending, revision, approved };
+    const rejected = requests.filter((r) => r.status === "REJECTED").length;
+    return { totalSessions: sessions.length, pending, revision, approved, rejected };
   }, [sessions, requests]);
+
+  const visibleSessions = useMemo(() => {
+    if (!dateFilter) return sessions;
+    return sessions.filter((s) => formatDate(s.start_time) === dateFilter);
+  }, [sessions, dateFilter]);
 
   const filteredRequests = useMemo(() => {
     if (statusFilter === "ALL") return requests;
@@ -156,6 +184,7 @@ export function LecturerDashboard({
       icon: ClipboardList,
       badge: stats.pending + stats.revision,
     },
+    { id: "notifications", label: "Thông báo", icon: Bell, badge: unreadCount },
   ];
 
   function openCreateDrawer(ses: LecturerSession) {
@@ -244,6 +273,18 @@ export function LecturerDashboard({
     }
   }
 
+  async function handleMarkNotificationRead(id: string) {
+    const res = await fetch(`/api/notifications/${id}/read`, { method: "PATCH" });
+    if (res.ok) await loadData();
+  }
+
+  async function handleMarkAllRead() {
+    const unread = notifications.filter((n) => !n.read_at);
+    if (unread.length === 0) return;
+    await Promise.all(unread.map((n) => fetch(`/api/notifications/${n.id}/read`, { method: "PATCH" })));
+    await loadData();
+  }
+
   function toggleFeature(code: string, list: string[], setter: (v: string[]) => void) {
     setter(list.includes(code) ? list.filter((c) => c !== code) : [...list, code]);
   }
@@ -254,9 +295,11 @@ export function LecturerDashboard({
     setter(String(next));
   }
 
-  const latestRevisionFeedback = useMemo(() => {
+  const latestFeedbackEvent = useMemo(() => {
     if (!detail) return null;
-    const revEvents = detail.events.filter((ev) => ev.action === "REQUESTED_REVISION");
+    const revEvents = detail.events.filter(
+      (ev) => ev.action === "REQUESTED_REVISION" || ev.action === "REJECTED"
+    );
     return revEvents.length > 0 ? revEvents[revEvents.length - 1] : null;
   }, [detail]);
 
@@ -267,7 +310,7 @@ export function LecturerDashboard({
       activeNav={activeNav}
       onSelectNav={setActiveNav}
       pageTitle="Không gian Giảng viên"
-      pageSubtitle={`Xin chào, ${user.name} • Quản lý buổi giảng & theo dõi đổi phòng`}
+      pageSubtitle={`Xin chào, ${user.name} • Quản lý buổi giảng, yêu cầu & thông báo`}
       onRefresh={() => void loadData()}
       refreshing={loading}
       onLogout={onLogout}
@@ -291,43 +334,16 @@ export function LecturerDashboard({
         {/* Bento KPI Row */}
         <section aria-label="Tổng quan nhanh" className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
           {[
-            {
-              label: "Buổi được phân công",
-              value: stats.totalSessions,
-              color: "var(--rs-primary)",
-              bg: "var(--rs-primary-soft)",
-              Icon: Calendar,
-            },
-            {
-              label: "Đang chờ duyệt",
-              value: stats.pending,
-              color: "var(--rs-amber)",
-              bg: "var(--rs-amber-soft)",
-              Icon: Clock,
-            },
-            {
-              label: "Cần bổ sung",
-              value: stats.revision,
-              color: "var(--rs-rose)",
-              bg: "var(--rs-rose-soft)",
-              Icon: AlertCircle,
-            },
-            {
-              label: "Đã duyệt đổi phòng",
-              value: stats.approved,
-              color: "var(--rs-emerald)",
-              bg: "var(--rs-emerald-soft)",
-              Icon: CheckCircle2,
-            },
+            { label: "Buổi được phân công", value: stats.totalSessions, color: "var(--rs-primary)", bg: "var(--rs-primary-soft)", Icon: Calendar },
+            { label: "Đang chờ duyệt", value: stats.pending, color: "var(--rs-amber)", bg: "var(--rs-amber-soft)", Icon: Clock },
+            { label: "Cần bổ sung", value: stats.revision, color: "var(--rs-rose)", bg: "var(--rs-rose-soft)", Icon: AlertCircle },
+            { label: "Đã duyệt đổi phòng", value: stats.approved, color: "var(--rs-emerald)", bg: "var(--rs-emerald-soft)", Icon: CheckCircle2 },
           ].map((kpi) => {
             const Icon = kpi.Icon;
             return (
               <div key={kpi.label} className="rs-card rounded-2xl p-4 sm:p-5">
                 <div className="flex items-center justify-between gap-2">
-                  <span
-                    className="text-xs font-semibold"
-                    style={{ color: "var(--rs-text-secondary)" }}
-                  >
+                  <span className="text-xs font-semibold" style={{ color: "var(--rs-text-secondary)" }}>
                     {kpi.label}
                   </span>
                   <div
@@ -337,10 +353,7 @@ export function LecturerDashboard({
                     <Icon className="h-4 w-4" aria-hidden="true" />
                   </div>
                 </div>
-                <p
-                  className="mt-3 font-mono text-2xl font-bold tracking-tight sm:text-3xl"
-                  style={{ color: "var(--rs-text)" }}
-                >
+                <p className="mt-3 font-mono text-2xl font-bold tracking-tight sm:text-3xl" style={{ color: "var(--rs-text)" }}>
                   {kpi.value}
                 </p>
               </div>
@@ -348,7 +361,6 @@ export function LecturerDashboard({
           })}
         </section>
 
-        {/* Loading / Error States */}
         {loading ? (
           <div role="status" className="grid grid-cols-1 gap-4 md:grid-cols-2">
             {[1, 2, 3, 4].map((n) => (
@@ -380,320 +392,320 @@ export function LecturerDashboard({
               Thử lại
             </button>
           </div>
-        ) : (
-          <>
-            {/* Sessions Section */}
-            {activeNav === "sessions" && (
-              <section aria-labelledby="lec-sessions-heading" className="space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h2
-                      id="lec-sessions-heading"
-                      className="text-base font-bold sm:text-lg"
-                      style={{ color: "var(--rs-text)" }}
-                    >
-                      Lịch giảng dạy được phân công
-                    </h2>
-                    <p className="text-xs" style={{ color: "var(--rs-text-muted)" }}>
-                      Chọn một buổi học để tạo yêu cầu đổi phòng hoặc theo dõi hồ sơ đang mở
-                    </p>
-                  </div>
-                </div>
-
-                {sessions.length === 0 ? (
-                  <div className="rs-card rounded-2xl border-dashed p-10 text-center text-sm" style={{ color: "var(--rs-text-muted)" }}>
-                    Chưa có buổi học nào được phân công.
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                    {sessions.map((ses) => (
-                      <article
-                        key={ses.id}
-                        className="rs-card rs-card-interactive flex flex-col justify-between rounded-2xl p-5"
-                      >
-                        <div>
-                          <div className="flex items-start justify-between gap-3">
-                            <div className="min-w-0">
-                              <span
-                                className="inline-block rounded-md px-2 py-0.5 font-mono text-xs font-bold"
-                                style={{
-                                  backgroundColor: "var(--rs-primary-soft)",
-                                  color: "var(--rs-primary)",
-                                }}
-                              >
-                                {ses.class_code}
-                              </span>
-                              <h3
-                                className="mt-2 text-base font-bold"
-                                style={{ color: "var(--rs-text)" }}
-                              >
-                                {ses.class_name}
-                              </h3>
-                            </div>
-                            <div
-                              className="shrink-0 rounded-xl border px-3 py-1.5 text-right"
-                              style={{
-                                backgroundColor: "var(--rs-surface-2)",
-                                borderColor: "var(--rs-border)",
-                              }}
-                            >
-                              <p
-                                className="font-mono text-sm font-bold"
-                                style={{ color: "var(--rs-text)" }}
-                              >
-                                {ses.room_code}
-                              </p>
-                              <p className="font-mono text-[11px]" style={{ color: "var(--rs-text-muted)" }}>
-                                {ses.capacity} chỗ
-                              </p>
-                            </div>
-                          </div>
-
-                          <div
-                            className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs"
-                            style={{ color: "var(--rs-text-secondary)" }}
-                          >
-                            <span className="inline-flex items-center gap-1.5 font-mono">
-                              <Clock className="h-3.5 w-3.5" style={{ color: "var(--rs-cyan)" }} />
-                              {formatDate(ses.start_time)} • {formatTimeRange(ses.start_time, ses.end_time)}
-                            </span>
-                            <span className="inline-flex items-center gap-1.5">
-                              <Building2 className="h-3.5 w-3.5" style={{ color: "var(--rs-text-muted)" }} />
-                              {ses.campus_name} — {ses.building}, {ses.floor}
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className="mt-5 pt-4 border-t" style={{ borderColor: "var(--rs-border)" }}>
-                          {ses.open_request_id ? (
-                            <button
-                              type="button"
-                              onClick={() => void openDetailDrawer(ses.open_request_id!)}
-                              className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border px-4 py-2 text-sm font-semibold transition-all hover:opacity-90"
-                              style={{
-                                backgroundColor:
-                                  ses.open_request_status === "NEEDS_REVISION"
-                                    ? "var(--rs-rose-soft)"
-                                    : "var(--rs-amber-soft)",
-                                borderColor:
-                                  ses.open_request_status === "NEEDS_REVISION"
-                                    ? "var(--rs-rose-border)"
-                                    : "var(--rs-amber-border)",
-                                color:
-                                  ses.open_request_status === "NEEDS_REVISION"
-                                    ? "var(--rs-rose)"
-                                    : "var(--rs-amber)",
-                              }}
-                            >
-                              <FileEdit className="h-4 w-4" aria-hidden="true" />
-                              <span>
-                                {ses.open_request_status === "NEEDS_REVISION"
-                                  ? "Cần bổ sung thông tin — Mở ngay"
-                                  : "Đang chờ duyệt (PENDING) — Xem chi tiết"}
-                              </span>
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => openCreateDrawer(ses)}
-                              className="group inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold text-white transition-all hover:brightness-110"
-                              style={{
-                                backgroundColor: "var(--rs-primary)",
-                                boxShadow: "var(--rs-primary-glow)",
-                              }}
-                            >
-                              <Plus className="h-4 w-4" aria-hidden="true" />
-                              <span>Gửi yêu cầu đổi phòng</span>
-                            </button>
-                          )}
-                        </div>
-                      </article>
-                    ))}
-                  </div>
+        ) : activeNav === "sessions" ? (
+          <section aria-labelledby="lec-sessions-heading" className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 id="lec-sessions-heading" className="text-base font-bold sm:text-lg" style={{ color: "var(--rs-text)" }}>
+                  Lịch giảng dạy được phân công
+                </h2>
+                <p className="text-xs" style={{ color: "var(--rs-text-muted)" }}>
+                  Chọn buổi học để tạo yêu cầu đổi phòng hoặc theo dõi hồ sơ đang mở
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="date"
+                  aria-label="Lọc theo ngày"
+                  value={dateFilter}
+                  onChange={(e) => setDateFilter(e.target.value)}
+                  className="rs-input min-h-9 rounded-xl px-3 py-1.5 text-xs"
+                />
+                {dateFilter && (
+                  <button
+                    type="button"
+                    onClick={() => setDateFilter("")}
+                    className="text-xs font-semibold hover:underline"
+                    style={{ color: "var(--rs-rose)" }}
+                  >
+                    Xóa ngày
+                  </button>
                 )}
+              </div>
+            </div>
 
-                {/* Compact recent requests preview under schedule */}
-                {requests.length > 0 && (
-                  <div className="pt-4">
-                    <div className="mb-3 flex items-center justify-between">
-                      <h3 className="text-sm font-bold" style={{ color: "var(--rs-text)" }}>
-                        Yêu cầu gần đây ({requests.length})
-                      </h3>
-                      <button
-                        type="button"
-                        onClick={() => setActiveNav("requests")}
-                        className="inline-flex items-center gap-1 text-xs font-semibold hover:underline"
-                        style={{ color: "var(--rs-primary)" }}
-                      >
-                        <span>Xem tất cả</span>
-                        <ArrowRight className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                    <div className="space-y-2.5">
-                      {requests.slice(0, 3).map((req) => (
+            {visibleSessions.length === 0 ? (
+              <div className="rs-card rounded-2xl border-dashed p-10 text-center text-sm" style={{ color: "var(--rs-text-muted)" }}>
+                Chưa có buổi học nào phù hợp bộ lọc.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                {visibleSessions.map((ses) => (
+                  <article key={ses.id} className="rs-card rs-card-interactive flex flex-col justify-between rounded-2xl p-5">
+                    <div>
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <span
+                            className="inline-block rounded-md px-2 py-0.5 font-mono text-xs font-bold"
+                            style={{ backgroundColor: "var(--rs-primary-soft)", color: "var(--rs-primary)" }}
+                          >
+                            {ses.class_code}
+                          </span>
+                          <h3 className="mt-2 text-base font-bold" style={{ color: "var(--rs-text)" }}>
+                            {ses.class_name}
+                          </h3>
+                        </div>
                         <div
-                          key={req.id}
-                          className="rs-card flex flex-col justify-between gap-3 rounded-2xl p-4 sm:flex-row sm:items-center"
+                          className="shrink-0 rounded-xl border px-3 py-1.5 text-right"
+                          style={{ backgroundColor: "var(--rs-surface-2)", borderColor: "var(--rs-border)" }}
                         >
-                          <div className="min-w-0 space-y-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-mono text-sm font-bold" style={{ color: "var(--rs-text)" }}>
-                                {req.class_code}
-                              </span>
-                              <StatusBadge status={req.status} compact />
-                              <span className="font-mono text-xs" style={{ color: "var(--rs-text-muted)" }}>
-                                Phòng {req.current_room_code} • {req.student_count} SV
-                              </span>
-                            </div>
-                            <p className="truncate text-sm" style={{ color: "var(--rs-text-secondary)" }}>
-                              {req.reason}
-                            </p>
-                          </div>
+                          <p className="font-mono text-sm font-bold" style={{ color: "var(--rs-text)" }}>
+                            {ses.room_code}
+                          </p>
+                          <p className="font-mono text-[11px]" style={{ color: "var(--rs-text-muted)" }}>
+                            {ses.capacity} chỗ
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs" style={{ color: "var(--rs-text-secondary)" }}>
+                        <span className="inline-flex items-center gap-1.5 font-mono">
+                          <Clock className="h-3.5 w-3.5" style={{ color: "var(--rs-cyan)" }} />
+                          {formatDate(ses.start_time)} • {formatTimeRange(ses.start_time, ses.end_time)}
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <Building2 className="h-3.5 w-3.5" style={{ color: "var(--rs-text-muted)" }} />
+                          {ses.campus_name} — {ses.building}, {ses.floor}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="mt-5 border-t pt-4" style={{ borderColor: "var(--rs-border)" }}>
+                      {ses.open_request_id ? (
+                        <button
+                          type="button"
+                          onClick={() => void openDetailDrawer(ses.open_request_id!)}
+                          className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border px-4 py-2 text-sm font-semibold transition-all hover:opacity-90"
+                          style={{
+                            backgroundColor:
+                              ses.open_request_status === "NEEDS_REVISION"
+                                ? "var(--rs-rose-soft)"
+                                : "var(--rs-amber-soft)",
+                            borderColor:
+                              ses.open_request_status === "NEEDS_REVISION"
+                                ? "var(--rs-rose-border)"
+                                : "var(--rs-amber-border)",
+                            color:
+                              ses.open_request_status === "NEEDS_REVISION"
+                                ? "var(--rs-rose)"
+                                : "var(--rs-amber)",
+                          }}
+                        >
+                          <FileEdit className="h-4 w-4" aria-hidden="true" />
+                          <span>
+                            {ses.open_request_status === "NEEDS_REVISION"
+                              ? "Cần bổ sung thông tin — Mở ngay"
+                              : "Đang chờ duyệt (PENDING) — Xem chi tiết"}
+                          </span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => openCreateDrawer(ses)}
+                          className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold text-white transition-all hover:brightness-110"
+                          style={{
+                            backgroundColor: "var(--rs-primary)",
+                            boxShadow: "var(--rs-primary-glow)",
+                          }}
+                        >
+                          <Plus className="h-4 w-4" aria-hidden="true" />
+                          <span>Gửi yêu cầu đổi phòng</span>
+                        </button>
+                      )}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+        ) : activeNav === "requests" ? (
+          <section aria-labelledby="lec-requests-heading" className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 id="lec-requests-heading" className="text-base font-bold sm:text-lg" style={{ color: "var(--rs-text)" }}>
+                  Danh sách yêu cầu đã gửi
+                </h2>
+                <p className="text-xs" style={{ color: "var(--rs-text-muted)" }}>
+                  Theo dõi trạng thái, phản hồi điều phối viên và lịch sử xử lý
+                </p>
+              </div>
+
+              <div
+                className="inline-flex flex-wrap gap-1 rounded-xl border p-1"
+                style={{ backgroundColor: "var(--rs-surface-2)", borderColor: "var(--rs-border)" }}
+              >
+                {[
+                  { id: "ALL", label: `Tất cả (${requests.length})` },
+                  { id: "PENDING", label: `Đang chờ (${stats.pending})` },
+                  { id: "NEEDS_REVISION", label: `Cần bổ sung (${stats.revision})` },
+                  { id: "APPROVED", label: `Đã duyệt (${stats.approved})` },
+                  { id: "REJECTED", label: `Từ chối (${stats.rejected})` },
+                ].map((tab) => {
+                  const active = statusFilter === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setStatusFilter(tab.id)}
+                      className="rounded-lg px-3 py-1.5 text-xs font-semibold transition-all"
+                      style={{
+                        backgroundColor: active ? "var(--rs-surface)" : "transparent",
+                        color: active ? "var(--rs-text)" : "var(--rs-text-secondary)",
+                        boxShadow: active ? "var(--rs-shadow-sm)" : "none",
+                      }}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {filteredRequests.length === 0 ? (
+              <div className="rs-card rounded-2xl border-dashed p-10 text-center text-sm" style={{ color: "var(--rs-text-muted)" }}>
+                Chưa có yêu cầu đổi phòng nào trong mục này.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {filteredRequests.map((req) => (
+                  <div
+                    key={req.id}
+                    className="rs-card rs-card-interactive flex flex-col justify-between gap-4 rounded-2xl p-5 sm:flex-row sm:items-center"
+                  >
+                    <div className="min-w-0 space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className="rounded-md px-2 py-0.5 font-mono text-xs font-bold"
+                          style={{ backgroundColor: "var(--rs-primary-soft)", color: "var(--rs-primary)" }}
+                        >
+                          {req.class_code}
+                        </span>
+                        <StatusBadge status={req.status} />
+                      </div>
+                      <p className="text-sm font-medium" style={{ color: "var(--rs-text)" }}>
+                        {req.reason}
+                      </p>
+                      <p className="font-mono text-xs" style={{ color: "var(--rs-text-muted)" }}>
+                        {formatDate(req.start_time)} • {formatTimeRange(req.start_time, req.end_time)} • Phòng:{" "}
+                        <strong style={{ color: "var(--rs-text-secondary)" }}>{req.current_room_code}</strong> • Sĩ số:{" "}
+                        {req.student_count} • {req.campus_name}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => void openDetailDrawer(req.id)}
+                      className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl border px-4 py-2 text-sm font-semibold transition-all hover:opacity-90"
+                      style={{
+                        backgroundColor:
+                          req.status === "NEEDS_REVISION" ? "var(--rs-rose-soft)" : "var(--rs-surface-2)",
+                        borderColor:
+                          req.status === "NEEDS_REVISION" ? "var(--rs-rose-border)" : "var(--rs-border)",
+                        color: req.status === "NEEDS_REVISION" ? "var(--rs-rose)" : "var(--rs-text)",
+                      }}
+                    >
+                      <span>{req.status === "NEEDS_REVISION" ? "Bổ sung ngay" : "Xem chi tiết"}</span>
+                      <ArrowRight className="h-4 w-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        ) : (
+          <section aria-labelledby="lec-notif-heading" className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 id="lec-notif-heading" className="text-base font-bold sm:text-lg" style={{ color: "var(--rs-text)" }}>
+                  Thông báo của Giảng viên ({unreadCount} chưa đọc)
+                </h2>
+                <p className="text-xs" style={{ color: "var(--rs-text-muted)" }}>
+                  Cập nhật tức thời khi yêu cầu được duyệt, yêu cầu bổ sung hoặc từ chối
+                </p>
+              </div>
+              {unreadCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => void handleMarkAllRead()}
+                  className="inline-flex min-h-10 items-center gap-2 rounded-xl border px-4 py-2 text-xs font-semibold"
+                  style={{
+                    backgroundColor: "var(--rs-surface-2)",
+                    borderColor: "var(--rs-border)",
+                    color: "var(--rs-text)",
+                  }}
+                >
+                  <CheckCheck className="h-4 w-4" style={{ color: "var(--rs-primary)" }} />
+                  <span>Đánh dấu tất cả đã đọc</span>
+                </button>
+              )}
+            </div>
+
+            {notifications.length === 0 ? (
+              <div className="rs-card rounded-2xl border-dashed p-10 text-center text-sm" style={{ color: "var(--rs-text-muted)" }}>
+                Chưa có thông báo nào.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {notifications.map((ntf) => {
+                  const isUnread = !ntf.read_at;
+                  return (
+                    <div
+                      key={ntf.id}
+                      className="rs-card flex flex-col justify-between gap-4 rounded-2xl p-5 sm:flex-row sm:items-center"
+                      style={{
+                        borderColor: isUnread ? "var(--rs-primary-border)" : "var(--rs-border)",
+                        backgroundColor: isUnread ? "var(--rs-primary-soft)" : "var(--rs-surface)",
+                      }}
+                    >
+                      <div className="space-y-1">
+                        <p className="text-sm font-bold" style={{ color: "var(--rs-text)" }}>
+                          {ntf.title}
+                        </p>
+                        <p className="text-sm" style={{ color: "var(--rs-text-secondary)" }}>
+                          {ntf.message}
+                        </p>
+                        <p className="font-mono text-[11px]" style={{ color: "var(--rs-text-muted)" }}>
+                          {formatDateTime(ntf.created_at)}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 flex-wrap gap-2">
+                        {ntf.request_id && (
                           <button
                             type="button"
-                            onClick={() => void openDetailDrawer(req.id)}
-                            className="inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors hover:opacity-85"
+                            onClick={() => void openDetailDrawer(ntf.request_id!)}
+                            className="inline-flex min-h-10 items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white"
+                            style={{ backgroundColor: "var(--rs-primary)" }}
+                          >
+                            <span>Mở yêu cầu</span>
+                            <ArrowRight className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                        {isUnread && (
+                          <button
+                            type="button"
+                            onClick={() => void handleMarkNotificationRead(ntf.id)}
+                            className="inline-flex min-h-10 items-center gap-1 rounded-xl border px-3 py-2 text-xs font-semibold"
                             style={{
-                              backgroundColor: "var(--rs-surface-2)",
+                              backgroundColor: "var(--rs-surface)",
                               borderColor: "var(--rs-border)",
                               color: "var(--rs-text)",
                             }}
                           >
-                            <span>Chi tiết / Bổ sung</span>
-                            <ArrowRight className="h-3.5 w-3.5" />
+                            <Check className="h-3.5 w-3.5" />
+                            <span>Đã đọc</span>
                           </button>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </section>
-            )}
-
-            {/* Full Requests List Tab */}
-            {activeNav === "requests" && (
-              <section aria-labelledby="lec-requests-heading" className="space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h2
-                      id="lec-requests-heading"
-                      className="text-base font-bold sm:text-lg"
-                      style={{ color: "var(--rs-text)" }}
-                    >
-                      Danh sách yêu cầu đã gửi
-                    </h2>
-                    <p className="text-xs" style={{ color: "var(--rs-text-muted)" }}>
-                      Theo dõi tiến độ xử lý, lịch sử sự kiện và bổ sung thông tin khi cần
-                    </p>
-                  </div>
-
-                  {/* Segmented Status Filter */}
-                  <div
-                    className="inline-flex flex-wrap gap-1 rounded-xl border p-1"
-                    style={{
-                      backgroundColor: "var(--rs-surface-2)",
-                      borderColor: "var(--rs-border)",
-                    }}
-                  >
-                    {[
-                      { id: "ALL", label: `Tất cả (${requests.length})` },
-                      { id: "PENDING", label: `Đang chờ (${stats.pending})` },
-                      { id: "NEEDS_REVISION", label: `Cần bổ sung (${stats.revision})` },
-                      { id: "APPROVED", label: `Đã duyệt (${stats.approved})` },
-                    ].map((tab) => {
-                      const active = statusFilter === tab.id;
-                      return (
-                        <button
-                          key={tab.id}
-                          type="button"
-                          onClick={() => setStatusFilter(tab.id)}
-                          className="rounded-lg px-3 py-1.5 text-xs font-semibold transition-all"
-                          style={{
-                            backgroundColor: active ? "var(--rs-surface)" : "transparent",
-                            color: active ? "var(--rs-text)" : "var(--rs-text-secondary)",
-                            boxShadow: active ? "var(--rs-shadow-sm)" : "none",
-                          }}
-                        >
-                          {tab.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {filteredRequests.length === 0 ? (
-                  <div
-                    className="rs-card rounded-2xl border-dashed p-10 text-center text-sm"
-                    style={{ color: "var(--rs-text-muted)" }}
-                  >
-                    Chưa có yêu cầu đổi phòng nào trong mục này.
-                  </div>
-                ) : (
-                  <div className="space-y-3">
-                    {filteredRequests.map((req) => (
-                      <div
-                        key={req.id}
-                        className="rs-card rs-card-interactive flex flex-col justify-between gap-4 rounded-2xl p-5 sm:flex-row sm:items-center"
-                      >
-                        <div className="min-w-0 space-y-1.5">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span
-                              className="rounded-md px-2 py-0.5 font-mono text-xs font-bold"
-                              style={{
-                                backgroundColor: "var(--rs-primary-soft)",
-                                color: "var(--rs-primary)",
-                              }}
-                            >
-                              {req.class_code}
-                            </span>
-                            <StatusBadge status={req.status} />
-                          </div>
-                          <p className="text-sm font-medium" style={{ color: "var(--rs-text)" }}>
-                            {req.reason}
-                          </p>
-                          <p
-                            className="font-mono text-xs"
-                            style={{ color: "var(--rs-text-muted)" }}
-                          >
-                            {formatDate(req.start_time)} • {formatTimeRange(req.start_time, req.end_time)} • Phòng hiện hành:{" "}
-                            <strong style={{ color: "var(--rs-text-secondary)" }}>
-                              {req.current_room_code}
-                            </strong>{" "}
-                            • Sĩ số: {req.student_count} • {req.campus_name}
-                          </p>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => void openDetailDrawer(req.id)}
-                          className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl border px-4 py-2 text-sm font-semibold transition-all hover:opacity-90"
-                          style={{
-                            backgroundColor:
-                              req.status === "NEEDS_REVISION"
-                                ? "var(--rs-rose-soft)"
-                                : "var(--rs-surface-2)",
-                            borderColor:
-                              req.status === "NEEDS_REVISION"
-                                ? "var(--rs-rose-border)"
-                                : "var(--rs-border)",
-                            color:
-                              req.status === "NEEDS_REVISION" ? "var(--rs-rose)" : "var(--rs-text)",
-                          }}
-                        >
-                          <span>{req.status === "NEEDS_REVISION" ? "Bổ sung ngay" : "Xem chi tiết"}</span>
-                          <ArrowRight className="h-4 w-4" />
-                        </button>
+                        )}
                       </div>
-                    ))}
-                  </div>
-                )}
-              </section>
+                    </div>
+                  );
+                })}
+              </div>
             )}
-          </>
+          </section>
         )}
       </div>
 
-      {/* Create Request Slide-Over Drawer */}
+      {/* Create Request Drawer */}
       <SlideOverDrawer
         open={Boolean(selectedSession)}
         onClose={() => setSelectedSession(null)}
@@ -736,10 +748,7 @@ export function LecturerDashboard({
               form="create-request-form"
               disabled={submitting}
               className="inline-flex min-h-11 items-center gap-2 rounded-xl px-5 py-2 text-sm font-semibold text-white transition-all hover:brightness-110 disabled:opacity-60"
-              style={{
-                backgroundColor: "var(--rs-primary)",
-                boxShadow: "var(--rs-primary-glow)",
-              }}
+              style={{ backgroundColor: "var(--rs-primary)", boxShadow: "var(--rs-primary-glow)" }}
             >
               <Send className="h-4 w-4" aria-hidden="true" />
               <span>{submitting ? "Đang gửi..." : "Gửi yêu cầu"}</span>
@@ -751,10 +760,7 @@ export function LecturerDashboard({
           <form id="create-request-form" onSubmit={handleCreateSubmit} className="space-y-5">
             <div
               className="rounded-2xl border p-4"
-              style={{
-                backgroundColor: "var(--rs-surface-2)",
-                borderColor: "var(--rs-border)",
-              }}
+              style={{ backgroundColor: "var(--rs-surface-2)", borderColor: "var(--rs-border)" }}
             >
               <p className="text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--rs-text-muted)" }}>
                 Buổi học đang chọn
@@ -783,7 +789,7 @@ export function LecturerDashboard({
                 rows={4}
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
-                placeholder="Ví dụ: Lớp tăng sĩ số lên 40 sinh viên, phòng hiện tại chỉ có 35 chỗ và cần máy chiếu + âm thanh"
+                placeholder="Ví dụ: Lớp tăng sĩ số lên 40 sinh viên, phòng hiện tại chỉ có 35 chỗ"
                 className="rs-input w-full rounded-xl p-3 text-sm"
               />
             </div>
@@ -800,21 +806,14 @@ export function LecturerDashboard({
                 <button
                   type="button"
                   onClick={() => stepCount(studentCount, -5, setStudentCount)}
-                  aria-label="Giảm 5 sinh viên"
+                  aria-label="Giảm 5"
                   className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border"
-                  style={{
-                    backgroundColor: "var(--rs-surface-2)",
-                    borderColor: "var(--rs-border)",
-                    color: "var(--rs-text)",
-                  }}
+                  style={{ backgroundColor: "var(--rs-surface-2)", borderColor: "var(--rs-border)", color: "var(--rs-text)" }}
                 >
                   <Minus className="h-4 w-4" />
                 </button>
                 <div className="relative flex-1">
-                  <Users
-                    className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2"
-                    style={{ color: "var(--rs-text-muted)" }}
-                  />
+                  <Users className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2" style={{ color: "var(--rs-text-muted)" }} />
                   <input
                     id="req-count"
                     type="text"
@@ -828,13 +827,9 @@ export function LecturerDashboard({
                 <button
                   type="button"
                   onClick={() => stepCount(studentCount, 5, setStudentCount)}
-                  aria-label="Tăng 5 sinh viên"
+                  aria-label="Tăng 5"
                   className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border"
-                  style={{
-                    backgroundColor: "var(--rs-surface-2)",
-                    borderColor: "var(--rs-border)",
-                    color: "var(--rs-text)",
-                  }}
+                  style={{ backgroundColor: "var(--rs-surface-2)", borderColor: "var(--rs-border)", color: "var(--rs-text)" }}
                 >
                   <Plus className="h-4 w-4" />
                 </button>
@@ -842,13 +837,10 @@ export function LecturerDashboard({
             </div>
 
             <fieldset className="space-y-2.5">
-              <legend
-                className="text-xs font-semibold uppercase tracking-wide"
-                style={{ color: "var(--rs-text-secondary)" }}
-              >
+              <legend className="text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--rs-text-secondary)" }}>
                 Nhu cầu thiết bị bắt buộc
               </legend>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                 {FEATURE_OPTIONS.map((opt) => {
                   const checked = features.includes(opt.code);
                   return (
@@ -857,7 +849,7 @@ export function LecturerDashboard({
                       type="button"
                       onClick={() => toggleFeature(opt.code, features, setFeatures)}
                       aria-pressed={checked}
-                      className="flex min-h-11 items-center justify-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition-all"
+                      className="flex min-h-10 items-center justify-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-semibold transition-all"
                       style={{
                         backgroundColor: checked ? "var(--rs-primary-soft)" : "var(--rs-surface-2)",
                         borderColor: checked ? "var(--rs-primary-border)" : "var(--rs-border)",
@@ -865,7 +857,7 @@ export function LecturerDashboard({
                       }}
                     >
                       {checked && <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />}
-                      <span>{opt.label}</span>
+                      <span className="truncate">{opt.label}</span>
                     </button>
                   );
                 })}
@@ -890,7 +882,7 @@ export function LecturerDashboard({
         )}
       </SlideOverDrawer>
 
-      {/* Request Detail & Revision Resubmit Slide-Over Drawer */}
+      {/* Detail & Revision Drawer */}
       <SlideOverDrawer
         open={Boolean(detail) || detailLoading}
         onClose={() => setDetail(null)}
@@ -923,10 +915,7 @@ export function LecturerDashboard({
                   form="resubmit-request-form"
                   disabled={submitting}
                   className="inline-flex min-h-11 items-center gap-2 rounded-xl px-5 py-2 text-sm font-semibold text-white transition-all hover:brightness-110 disabled:opacity-60"
-                  style={{
-                    backgroundColor: "var(--rs-primary)",
-                    boxShadow: "var(--rs-primary-glow)",
-                  }}
+                  style={{ backgroundColor: "var(--rs-primary)", boxShadow: "var(--rs-primary-glow)" }}
                 >
                   <Send className="h-4 w-4" aria-hidden="true" />
                   <span>{submitting ? "Đang gửi..." : "Cập nhật & Gửi lại yêu cầu"}</span>
@@ -943,14 +932,10 @@ export function LecturerDashboard({
           </div>
         ) : (
           <div className="space-y-5">
-            {/* Approved Room Change Banner */}
             {detail.roomChange && (
               <div
                 className="rounded-2xl border p-4"
-                style={{
-                  backgroundColor: "var(--rs-emerald-soft)",
-                  borderColor: "var(--rs-emerald-border)",
-                }}
+                style={{ backgroundColor: "var(--rs-emerald-soft)", borderColor: "var(--rs-emerald-border)" }}
               >
                 <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider" style={{ color: "var(--rs-emerald)" }}>
                   <Sparkles className="h-4 w-4" />
@@ -966,44 +951,33 @@ export function LecturerDashboard({
               </div>
             )}
 
-            {/* Highlighted Coordinator Revision Feedback */}
-            {detail.status === "NEEDS_REVISION" && latestRevisionFeedback && (
+            {(detail.status === "NEEDS_REVISION" || detail.status === "REJECTED") && latestFeedbackEvent && (
               <div
                 className="rounded-2xl border p-4"
-                style={{
-                  backgroundColor: "var(--rs-rose-soft)",
-                  borderColor: "var(--rs-rose-border)",
-                }}
+                style={{ backgroundColor: "var(--rs-rose-soft)", borderColor: "var(--rs-rose-border)" }}
               >
                 <p className="text-xs font-bold uppercase tracking-wider" style={{ color: "var(--rs-rose)" }}>
-                  Phản hồi từ Điều phối viên ({latestRevisionFeedback.actor_name})
+                  {detail.status === "REJECTED" ? "Lý do từ chối" : "Phản hồi từ Điều phối viên"} (
+                  {latestFeedbackEvent.actor_name})
                 </p>
                 <p className="mt-1.5 text-sm font-medium" style={{ color: "var(--rs-text)" }}>
-                  “{latestRevisionFeedback.comment}”
+                  “{latestFeedbackEvent.comment}”
                 </p>
               </div>
             )}
 
-            {/* Inline Resubmit Form */}
             {detail.status === "NEEDS_REVISION" && (
               <form
                 id="resubmit-request-form"
                 onSubmit={handleResubmit}
                 className="space-y-4 rounded-2xl border p-4"
-                style={{
-                  backgroundColor: "var(--rs-surface-2)",
-                  borderColor: "var(--rs-border)",
-                }}
+                style={{ backgroundColor: "var(--rs-surface-2)", borderColor: "var(--rs-border)" }}
               >
                 <h3 className="text-sm font-bold" style={{ color: "var(--rs-text)" }}>
                   Bổ sung thông tin & gửi lại
                 </h3>
                 <div>
-                  <label
-                    htmlFor="rev-reason"
-                    className="mb-1.5 block text-xs font-semibold uppercase tracking-wide"
-                    style={{ color: "var(--rs-text-secondary)" }}
-                  >
+                  <label htmlFor="rev-reason" className="mb-1.5 block text-xs font-semibold uppercase" style={{ color: "var(--rs-text-secondary)" }}>
                     Lý do cập nhật
                   </label>
                   <textarea
@@ -1017,50 +991,20 @@ export function LecturerDashboard({
                   />
                 </div>
                 <div>
-                  <label
-                    htmlFor="rev-count"
-                    className="mb-1.5 block text-xs font-semibold uppercase tracking-wide"
-                    style={{ color: "var(--rs-text-secondary)" }}
-                  >
+                  <label htmlFor="rev-count" className="mb-1.5 block text-xs font-semibold uppercase" style={{ color: "var(--rs-text-secondary)" }}>
                     Sĩ số dự kiến
                   </label>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => stepCount(revCount, -5, setRevCount)}
-                      className="flex h-11 w-11 items-center justify-center rounded-xl border"
-                      style={{
-                        backgroundColor: "var(--rs-surface)",
-                        borderColor: "var(--rs-border)",
-                        color: "var(--rs-text)",
-                      }}
-                    >
-                      <Minus className="h-4 w-4" />
-                    </button>
-                    <input
-                      id="rev-count"
-                      type="text"
-                      inputMode="numeric"
-                      required
-                      value={revCount}
-                      onChange={(e) => setRevCount(e.target.value)}
-                      className="rs-input min-h-11 flex-1 rounded-xl px-3 py-2 text-center font-mono text-base font-bold"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => stepCount(revCount, 5, setRevCount)}
-                      className="flex h-11 w-11 items-center justify-center rounded-xl border"
-                      style={{
-                        backgroundColor: "var(--rs-surface)",
-                        borderColor: "var(--rs-border)",
-                        color: "var(--rs-text)",
-                      }}
-                    >
-                      <Plus className="h-4 w-4" />
-                    </button>
-                  </div>
+                  <input
+                    id="rev-count"
+                    type="text"
+                    inputMode="numeric"
+                    required
+                    value={revCount}
+                    onChange={(e) => setRevCount(e.target.value)}
+                    className="rs-input min-h-11 w-full rounded-xl px-3 py-2 font-mono text-base font-bold"
+                  />
                 </div>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                   {FEATURE_OPTIONS.map((opt) => {
                     const checked = revFeatures.includes(opt.code);
                     return (
@@ -1068,7 +1012,7 @@ export function LecturerDashboard({
                         key={opt.code}
                         type="button"
                         onClick={() => toggleFeature(opt.code, revFeatures, setRevFeatures)}
-                        className="flex min-h-10 items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-all"
+                        className="flex min-h-10 items-center justify-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-semibold transition-all"
                         style={{
                           backgroundColor: checked ? "var(--rs-primary-soft)" : "var(--rs-surface)",
                           borderColor: checked ? "var(--rs-primary-border)" : "var(--rs-border)",
@@ -1076,7 +1020,7 @@ export function LecturerDashboard({
                         }}
                       >
                         {checked && <CheckCircle2 className="h-3.5 w-3.5" />}
-                        <span>{opt.label}</span>
+                        <span className="truncate">{opt.label}</span>
                       </button>
                     );
                   })}
@@ -1097,24 +1041,20 @@ export function LecturerDashboard({
               </form>
             )}
 
-            {/* Vertical Connected Audit Timeline */}
             <div className="space-y-3">
-              <h3
-                className="text-xs font-bold uppercase tracking-wider"
-                style={{ color: "var(--rs-text-muted)" }}
-              >
+              <h3 className="text-xs font-bold uppercase tracking-wider" style={{ color: "var(--rs-text-muted)" }}>
                 Lịch sử xử lý ({detail.events.length} bước)
               </h3>
               <ol className="relative space-y-4 border-l pl-5" style={{ borderColor: "var(--rs-border-strong)" }}>
                 {detail.events.map((ev) => (
                   <li key={ev.id} className="relative">
                     <span
-                      className="absolute -left-[25px] top-1.5 h-2.5 w-2.5 rounded-full ring-4"
+                      className="absolute -left-[25px] top-1.5 h-2.5 w-2.5 rounded-full"
                       style={{
                         backgroundColor:
                           ev.action === "APPROVED"
                             ? "var(--rs-emerald)"
-                            : ev.action === "REQUESTED_REVISION"
+                            : ev.action === "REQUESTED_REVISION" || ev.action === "REJECTED"
                               ? "var(--rs-rose)"
                               : "var(--rs-primary)",
                         boxShadow: "0 0 0 4px var(--rs-surface)",
@@ -1122,17 +1062,14 @@ export function LecturerDashboard({
                     />
                     <div
                       className="rounded-xl border p-3"
-                      style={{
-                        backgroundColor: "var(--rs-surface-2)",
-                        borderColor: "var(--rs-border)",
-                      }}
+                      style={{ backgroundColor: "var(--rs-surface-2)", borderColor: "var(--rs-border)" }}
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-xs font-bold" style={{ color: "var(--rs-text)" }}>
                           {ev.actor_name} • {ACTION_LABELS[ev.action] ?? ev.action}
                         </span>
                         <span className="font-mono text-[11px]" style={{ color: "var(--rs-text-muted)" }}>
-                          {ev.created_at.slice(0, 16).replace("T", " ")}
+                          {formatDateTime(ev.created_at)}
                         </span>
                       </div>
                       {ev.comment && (

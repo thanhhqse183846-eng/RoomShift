@@ -10,6 +10,7 @@ import {
   Lock,
   Mail,
   SearchCheck,
+  Shield,
   ShieldCheck,
   SlidersHorizontal,
   UserCheck,
@@ -21,7 +22,7 @@ export interface AuthUser {
   id: string;
   name: string;
   email: string;
-  role: "LECTURER" | "COORDINATOR" | "STUDENT";
+  role: "LECTURER" | "COORDINATOR" | "STUDENT" | "ADMIN";
 }
 
 const DEMO_ACCOUNTS = [
@@ -30,7 +31,6 @@ const DEMO_ACCOUNTS = [
     sub: "Giảng viên • SE1801",
     email: "lecturer1@roomshift.edu.vn",
     role: "LECTURER" as const,
-    roleText: "Giảng viên",
     Icon: GraduationCap,
   },
   {
@@ -38,7 +38,6 @@ const DEMO_ACCOUNTS = [
     sub: "Điều phối toàn trường",
     email: "coordinator1@roomshift.edu.vn",
     role: "COORDINATOR" as const,
-    roleText: "Điều phối",
     Icon: SlidersHorizontal,
   },
   {
@@ -46,23 +45,21 @@ const DEMO_ACCOUNTS = [
     sub: "Sinh viên • Lớp SE1801",
     email: "student1@roomshift.edu.vn",
     role: "STUDENT" as const,
-    roleText: "Sinh viên",
     Icon: UserCheck,
   },
   {
-    label: "Đặng Sinh Viên",
-    sub: "Sinh viên • Lớp SE1802",
-    email: "student3@roomshift.edu.vn",
-    role: "STUDENT" as const,
-    roleText: "Sinh viên",
-    Icon: UserCheck,
+    label: "Quản Trị Hệ Thống",
+    sub: "Admin • Hạ tầng & Bảo trì",
+    email: "admin1@roomshift.edu.vn",
+    role: "ADMIN" as const,
+    Icon: Shield,
   },
 ];
 
 const FEATURE_HIGHLIGHTS = [
   {
     title: "Tra phòng Best-fit",
-    desc: "Tự động lọc cơ sở, sức chứa, thiết bị & xếp hạng tối ưu.",
+    desc: "Tự động lọc cơ sở, sức chứa, thiết bị, bảo trì & xếp hạng tối ưu.",
     Icon: SearchCheck,
     color: "var(--rs-primary)",
     bg: "var(--rs-primary-soft)",
@@ -76,7 +73,7 @@ const FEATURE_HIGHLIGHTS = [
   },
   {
     title: "Thông báo & Sơ đồ",
-    desc: "Gửi đúng lớp tức thời kèm sơ đồ tầng chỉ đường đến phòng mới.",
+    desc: "Gửi đúng vai trò & lớp tức thời kèm sơ đồ tầng chỉ đường đến phòng mới.",
     Icon: Bell,
     color: "var(--rs-cyan)",
     bg: "var(--rs-cyan-soft)",
@@ -119,7 +116,6 @@ export function LoginView({ onSuccess }: { onSuccess: (user: AuthUser) => void }
 
   return (
     <div className="rs-grid-bg relative flex min-h-screen flex-col overflow-hidden">
-      {/* Ambient Radial Aura */}
       <div
         aria-hidden="true"
         className="pointer-events-none fixed -top-40 left-1/4 h-[520px] w-[520px] rounded-full opacity-25 blur-3xl"
@@ -129,7 +125,6 @@ export function LoginView({ onSuccess }: { onSuccess: (user: AuthUser) => void }
         }}
       />
 
-      {/* Minimal Top Bar */}
       <header className="relative z-10 mx-auto flex w-full max-w-6xl items-center justify-between px-4 py-5 sm:px-6 lg:px-8">
         <div className="flex items-center gap-3">
           <BrandMark size="md" />
@@ -167,10 +162,8 @@ export function LoginView({ onSuccess }: { onSuccess: (user: AuthUser) => void }
         </div>
       </header>
 
-      {/* Main 2-Column Hero & Login Card */}
       <main className="relative z-10 mx-auto flex w-full max-w-6xl flex-1 items-center px-4 py-6 sm:px-6 lg:px-8">
         <div className="grid w-full grid-cols-1 items-center gap-10 lg:grid-cols-12 lg:gap-12">
-          {/* Left Hero Story */}
           <div className="animate-rs-fade-up space-y-6 lg:col-span-7">
             <div
               className="inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-semibold"
@@ -181,7 +174,7 @@ export function LoginView({ onSuccess }: { onSuccess: (user: AuthUser) => void }
               }}
             >
               <span className="rs-live-dot" aria-hidden="true" />
-              <span>Điều phối phòng học thời gian thực • Phân quyền 3 vai trò</span>
+              <span>Điều phối phòng học thời gian thực • Phân quyền 4 vai trò</span>
             </div>
 
             <div className="space-y-3">
@@ -203,7 +196,7 @@ export function LoginView({ onSuccess }: { onSuccess: (user: AuthUser) => void }
                 className="max-w-xl text-sm leading-relaxed sm:text-base"
                 style={{ color: "var(--rs-text-secondary)" }}
               >
-                Nền tảng hợp nhất cho Giảng viên gửi yêu cầu đổi phòng, Điều phối viên tra phòng phù hợp và duyệt nguyên tử, cùng Sinh viên theo dõi phòng học hiện hành kèm sơ đồ chỉ đường.
+                Nền tảng hợp nhất cho Giảng viên, Điều phối viên, Sinh viên và Quản trị viên cơ sở vật chất — đồng bộ lịch học, phòng trống, bảo trì và thông báo theo thời gian thực.
               </p>
             </div>
 
@@ -233,7 +226,6 @@ export function LoginView({ onSuccess }: { onSuccess: (user: AuthUser) => void }
             </div>
           </div>
 
-          {/* Right Auth Card */}
           <div className="animate-rs-scale lg:col-span-5">
             <div className="rs-card rounded-3xl p-6 sm:p-8">
               <div className="mb-6 space-y-1">
@@ -343,19 +335,15 @@ export function LoginView({ onSuccess }: { onSuccess: (user: AuthUser) => void }
                 </button>
               </form>
 
-              {/* Demo Role Quick Selector */}
               <div className="mt-6 border-t pt-5" style={{ borderColor: "var(--rs-border)" }}>
                 <div className="mb-3 flex items-center justify-between">
                   <span
                     className="text-[11px] font-bold uppercase tracking-wider"
                     style={{ color: "var(--rs-text-muted)" }}
                   >
-                    Truy cập nhanh theo vai trò (Demo)
+                    Truy cập nhanh 4 vai trò (Demo)
                   </span>
-                  <span
-                    className="font-mono text-[10px]"
-                    style={{ color: "var(--rs-text-muted)" }}
-                  >
+                  <span className="font-mono text-[10px]" style={{ color: "var(--rs-text-muted)" }}>
                     RoomShift@2026
                   </span>
                 </div>
@@ -392,16 +380,10 @@ export function LoginView({ onSuccess }: { onSuccess: (user: AuthUser) => void }
                           <Icon className="h-4 w-4" aria-hidden="true" />
                         </div>
                         <div className="min-w-0 flex-1">
-                          <p
-                            className="truncate text-xs font-bold"
-                            style={{ color: "var(--rs-text)" }}
-                          >
+                          <p className="truncate text-xs font-bold" style={{ color: "var(--rs-text)" }}>
                             {acc.label}
                           </p>
-                          <p
-                            className="truncate text-[11px]"
-                            style={{ color: "var(--rs-text-muted)" }}
-                          >
+                          <p className="truncate text-[11px]" style={{ color: "var(--rs-text-muted)" }}>
                             {acc.sub}
                           </p>
                         </div>

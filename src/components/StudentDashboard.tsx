@@ -20,7 +20,7 @@ import {
 import { AppShell, type NavItem } from "./AppShell";
 import type { AuthUser } from "./LoginView";
 import { SlideOverDrawer } from "./SlideOverDrawer";
-import { formatDate, formatTimeRange } from "@/lib/format";
+import { formatDate, formatDateTime, formatTimeRange } from "@/lib/format";
 
 interface StudentSession {
   id: string;
@@ -92,8 +92,8 @@ export function StudentDashboard({
       if (!sesRes.ok || !ntfRes.ok) throw new Error("Không thể tải lịch học và thông báo");
       const sesData = await sesRes.json();
       const ntfData = await ntfRes.json();
-      setSessions(sesData.sessions);
-      setNotifications(ntfData.notifications);
+      setSessions(sesData.sessions ?? []);
+      setNotifications(ntfData.notifications ?? []);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Đã xảy ra lỗi");
     } finally {
@@ -135,9 +135,7 @@ export function StudentDashboard({
 
   async function handleMarkRead(notifId: string) {
     const res = await fetch(`/api/student/notifications/${notifId}/read`, { method: "PATCH" });
-    if (res.ok) {
-      await loadData();
-    }
+    if (res.ok) await loadData();
   }
 
   async function handleMarkAllRead() {
@@ -198,7 +196,6 @@ export function StudentDashboard({
           </div>
         ) : activeNav === "schedule" ? (
           <>
-            {/* Hero Spotlight Card */}
             {spotlightSession && (
               <section
                 aria-label="Buổi học nổi bật"
@@ -257,10 +254,7 @@ export function StudentDashboard({
                       {spotlightSession.class_name}
                     </h2>
 
-                    <div
-                      className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs sm:text-sm"
-                      style={{ color: "var(--rs-text-secondary)" }}
-                    >
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs sm:text-sm" style={{ color: "var(--rs-text-secondary)" }}>
                       <span className="inline-flex items-center gap-1.5 font-mono">
                         <Clock className="h-4 w-4" style={{ color: "var(--rs-cyan)" }} />
                         {formatDate(spotlightSession.start_time)} •{" "}
@@ -273,14 +267,10 @@ export function StudentDashboard({
                     </div>
                   </div>
 
-                  {/* Prominent Room Transition Display */}
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
                     <div
                       className="flex items-center justify-center gap-3 rounded-2xl border px-5 py-3.5"
-                      style={{
-                        backgroundColor: "var(--rs-surface-2)",
-                        borderColor: "var(--rs-border-strong)",
-                      }}
+                      style={{ backgroundColor: "var(--rs-surface-2)", borderColor: "var(--rs-border-strong)" }}
                     >
                       {spotlightSession.change_count > 0 && spotlightSession.last_old_room_code && (
                         <>
@@ -288,10 +278,7 @@ export function StudentDashboard({
                             <p className="text-[10px] font-bold uppercase" style={{ color: "var(--rs-text-muted)" }}>
                               Phòng cũ
                             </p>
-                            <p
-                              className="font-mono text-base font-bold line-through"
-                              style={{ color: "var(--rs-rose)" }}
-                            >
+                            <p className="font-mono text-base font-bold line-through" style={{ color: "var(--rs-rose)" }}>
                               {spotlightSession.last_old_room_code}
                             </p>
                           </div>
@@ -312,10 +299,7 @@ export function StudentDashboard({
                       type="button"
                       onClick={() => void openSessionDetail(spotlightSession.id)}
                       className="group inline-flex min-h-12 items-center justify-center gap-2 rounded-2xl px-5 py-3 text-sm font-semibold text-white transition-all hover:brightness-110"
-                      style={{
-                        backgroundColor: "var(--rs-primary)",
-                        boxShadow: "var(--rs-primary-glow)",
-                      }}
+                      style={{ backgroundColor: "var(--rs-primary)", boxShadow: "var(--rs-primary-glow)" }}
                     >
                       <Compass className="h-4 w-4" />
                       <span>Mở sơ đồ chỉ đường</span>
@@ -326,44 +310,27 @@ export function StudentDashboard({
               </section>
             )}
 
-            {/* 2-Column Bento: Schedule + Notifications */}
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-              {/* Left: Active Schedule */}
               <section aria-labelledby="stu-schedule-heading" className="space-y-4 lg:col-span-7">
-                <div className="flex items-center justify-between">
-                  <h2
-                    id="stu-schedule-heading"
-                    className="flex items-center gap-2 text-base font-bold"
-                    style={{ color: "var(--rs-text)" }}
-                  >
-                    <Calendar className="h-4 w-4" style={{ color: "var(--rs-primary)" }} />
-                    <span>Lịch học hiện hành ({sessions.length})</span>
-                  </h2>
-                </div>
+                <h2 id="stu-schedule-heading" className="flex items-center gap-2 text-base font-bold" style={{ color: "var(--rs-text)" }}>
+                  <Calendar className="h-4 w-4" style={{ color: "var(--rs-primary)" }} />
+                  <span>Lịch học hiện hành ({sessions.length})</span>
+                </h2>
 
                 {sessions.length === 0 ? (
-                  <div
-                    className="rs-card rounded-2xl border-dashed p-10 text-center text-sm"
-                    style={{ color: "var(--rs-text-muted)" }}
-                  >
+                  <div className="rs-card rounded-2xl border-dashed p-10 text-center text-sm" style={{ color: "var(--rs-text-muted)" }}>
                     Chưa có lịch học nào.
                   </div>
                 ) : (
                   <div className="space-y-3">
                     {sessions.map((ses) => (
-                      <article
-                        key={ses.id}
-                        className="rs-card rs-card-interactive rounded-2xl p-5"
-                      >
+                      <article key={ses.id} className="rs-card rs-card-interactive rounded-2xl p-5">
                         <div className="flex items-start justify-between gap-3">
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-2">
                               <span
                                 className="rounded-md px-2 py-0.5 font-mono text-xs font-bold"
-                                style={{
-                                  backgroundColor: "var(--rs-primary-soft)",
-                                  color: "var(--rs-primary)",
-                                }}
+                                style={{ backgroundColor: "var(--rs-primary-soft)", color: "var(--rs-primary)" }}
                               >
                                 {ses.class_code}
                               </span>
@@ -391,14 +358,8 @@ export function StudentDashboard({
                           <div
                             className="shrink-0 rounded-xl border px-3.5 py-2 text-right"
                             style={{
-                              backgroundColor:
-                                ses.change_count > 0
-                                  ? "var(--rs-emerald-soft)"
-                                  : "var(--rs-surface-2)",
-                              borderColor:
-                                ses.change_count > 0
-                                  ? "var(--rs-emerald-border)"
-                                  : "var(--rs-border)",
+                              backgroundColor: ses.change_count > 0 ? "var(--rs-emerald-soft)" : "var(--rs-surface-2)",
+                              borderColor: ses.change_count > 0 ? "var(--rs-emerald-border)" : "var(--rs-border)",
                             }}
                           >
                             <p className="text-[10px] font-bold uppercase" style={{ color: "var(--rs-text-muted)" }}>
@@ -406,20 +367,14 @@ export function StudentDashboard({
                             </p>
                             <p
                               className="font-mono text-lg font-extrabold"
-                              style={{
-                                color:
-                                  ses.change_count > 0 ? "var(--rs-emerald)" : "var(--rs-text)",
-                              }}
+                              style={{ color: ses.change_count > 0 ? "var(--rs-emerald)" : "var(--rs-text)" }}
                             >
                               {ses.current_room_code}
                             </p>
                           </div>
                         </div>
 
-                        <div
-                          className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-xs"
-                          style={{ color: "var(--rs-text-secondary)" }}
-                        >
+                        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-xs" style={{ color: "var(--rs-text-secondary)" }}>
                           <span>
                             {formatDate(ses.start_time)} • {formatTimeRange(ses.start_time, ses.end_time)}
                           </span>
@@ -463,14 +418,9 @@ export function StudentDashboard({
                 )}
               </section>
 
-              {/* Right: Realtime Notification Center */}
               <section aria-labelledby="stu-notif-heading" className="space-y-4 lg:col-span-5">
                 <div className="flex items-center justify-between gap-2">
-                  <h2
-                    id="stu-notif-heading"
-                    className="flex items-center gap-2 text-base font-bold"
-                    style={{ color: "var(--rs-text)" }}
-                  >
+                  <h2 id="stu-notif-heading" className="flex items-center gap-2 text-base font-bold" style={{ color: "var(--rs-text)" }}>
                     <Bell className="h-4 w-4" style={{ color: "var(--rs-primary)" }} />
                     <span>Thông báo ({unreadCount} chưa đọc)</span>
                   </h2>
@@ -489,10 +439,7 @@ export function StudentDashboard({
                 </div>
 
                 {notifications.length === 0 ? (
-                  <div
-                    className="rs-card rounded-2xl border-dashed p-8 text-center text-sm"
-                    style={{ color: "var(--rs-text-muted)" }}
-                  >
+                  <div className="rs-card rounded-2xl border-dashed p-8 text-center text-sm" style={{ color: "var(--rs-text-muted)" }}>
                     Chưa có thông báo đổi phòng nào cho lớp của bạn.
                   </div>
                 ) : (
@@ -508,17 +455,15 @@ export function StudentDashboard({
                             backgroundColor: isUnread ? "var(--rs-primary-soft)" : "var(--rs-surface)",
                           }}
                         >
-                          <div className="flex items-start justify-between gap-2">
-                            <p className="text-sm font-bold" style={{ color: "var(--rs-text)" }}>
-                              {isUnread && (
-                                <span
-                                  className="mr-2 inline-block h-2 w-2 rounded-full align-middle"
-                                  style={{ backgroundColor: "var(--rs-primary)" }}
-                                />
-                              )}
-                              {ntf.title}
-                            </p>
-                          </div>
+                          <p className="text-sm font-bold" style={{ color: "var(--rs-text)" }}>
+                            {isUnread && (
+                              <span
+                                className="mr-2 inline-block h-2 w-2 rounded-full align-middle"
+                                style={{ backgroundColor: "var(--rs-primary)" }}
+                              />
+                            )}
+                            {ntf.title}
+                          </p>
                           <p className="mt-1 text-xs leading-relaxed" style={{ color: "var(--rs-text-secondary)" }}>
                             {ntf.message}
                           </p>
@@ -557,7 +502,6 @@ export function StudentDashboard({
             </div>
           </>
         ) : (
-          /* Dedicated Full-Screen Notifications View */
           <section aria-labelledby="stu-all-notifs" className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -587,10 +531,7 @@ export function StudentDashboard({
             </div>
 
             {notifications.length === 0 ? (
-              <div
-                className="rs-card rounded-2xl border-dashed p-10 text-center text-sm"
-                style={{ color: "var(--rs-text-muted)" }}
-              >
+              <div className="rs-card rounded-2xl border-dashed p-10 text-center text-sm" style={{ color: "var(--rs-text-muted)" }}>
                 Chưa có thông báo đổi phòng nào cho lớp của bạn.
               </div>
             ) : (
@@ -614,8 +555,7 @@ export function StudentDashboard({
                           {ntf.message}
                         </p>
                         <p className="font-mono text-[11px]" style={{ color: "var(--rs-text-muted)" }}>
-                          {ntf.created_at.slice(0, 16).replace("T", " ")} •{" "}
-                          {isUnread ? "Chưa đọc" : "Đã đọc"}
+                          {formatDateTime(ntf.created_at)} • {isUnread ? "Chưa đọc" : "Đã đọc"}
                         </p>
                       </div>
                       <div className="flex shrink-0 flex-wrap gap-2">
@@ -653,7 +593,7 @@ export function StudentDashboard({
         )}
       </div>
 
-      {/* Wayfinding Map & Session Detail Slide-Over Drawer */}
+      {/* Wayfinding Map & Session Detail Drawer */}
       <SlideOverDrawer
         open={Boolean(detail) || detailLoading}
         onClose={() => setDetail(null)}
@@ -703,13 +643,9 @@ export function StudentDashboard({
           </div>
         ) : (
           <div className="space-y-5">
-            {/* Target Room Highlight Card */}
             <div
               className="rounded-2xl border p-4"
-              style={{
-                backgroundColor: "var(--rs-surface-2)",
-                borderColor: "var(--rs-border-strong)",
-              }}
+              style={{ backgroundColor: "var(--rs-surface-2)", borderColor: "var(--rs-border-strong)" }}
             >
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
@@ -732,13 +668,9 @@ export function StudentDashboard({
               </div>
             </div>
 
-            {/* Interactive Floor Plan Viewer or Fallback */}
             <div
-              className="rounded-2xl border p-4 space-y-3"
-              style={{
-                backgroundColor: "var(--rs-surface-2)",
-                borderColor: "var(--rs-border)",
-              }}
+              className="space-y-3 rounded-2xl border p-4"
+              style={{ backgroundColor: "var(--rs-surface-2)", borderColor: "var(--rs-border)" }}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="flex items-center gap-2 text-sm font-bold" style={{ color: "var(--rs-text)" }}>
@@ -752,11 +684,7 @@ export function StudentDashboard({
                       onClick={() => setMapZoom((z) => Math.max(1, Number((z - 0.25).toFixed(2))))}
                       aria-label="Thu nhỏ sơ đồ"
                       className="flex h-8 w-8 items-center justify-center rounded-lg border"
-                      style={{
-                        backgroundColor: "var(--rs-surface)",
-                        borderColor: "var(--rs-border)",
-                        color: "var(--rs-text)",
-                      }}
+                      style={{ backgroundColor: "var(--rs-surface)", borderColor: "var(--rs-border)", color: "var(--rs-text)" }}
                     >
                       <ZoomOut className="h-3.5 w-3.5" />
                     </button>
@@ -768,11 +696,7 @@ export function StudentDashboard({
                       onClick={() => setMapZoom((z) => Math.min(2, Number((z + 0.25).toFixed(2))))}
                       aria-label="Phóng to sơ đồ"
                       className="flex h-8 w-8 items-center justify-center rounded-lg border"
-                      style={{
-                        backgroundColor: "var(--rs-surface)",
-                        borderColor: "var(--rs-border)",
-                        color: "var(--rs-text)",
-                      }}
+                      style={{ backgroundColor: "var(--rs-surface)", borderColor: "var(--rs-border)", color: "var(--rs-text)" }}
                     >
                       <ZoomIn className="h-3.5 w-3.5" />
                     </button>
@@ -781,11 +705,7 @@ export function StudentDashboard({
                       onClick={() => setMapZoom(1)}
                       aria-label="Đặt lại tỉ lệ"
                       className="flex h-8 w-8 items-center justify-center rounded-lg border"
-                      style={{
-                        backgroundColor: "var(--rs-surface)",
-                        borderColor: "var(--rs-border)",
-                        color: "var(--rs-text)",
-                      }}
+                      style={{ backgroundColor: "var(--rs-surface)", borderColor: "var(--rs-border)", color: "var(--rs-text)" }}
                     >
                       <RotateCcw className="h-3.5 w-3.5" />
                     </button>
@@ -795,10 +715,7 @@ export function StudentDashboard({
 
               {detail.mapAsset ? (
                 <>
-                  <div
-                    className="overflow-auto rounded-xl border bg-white p-2"
-                    style={{ borderColor: "var(--rs-border)" }}
-                  >
+                  <div className="overflow-auto rounded-xl border bg-white p-2" style={{ borderColor: "var(--rs-border)" }}>
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={detail.mapAsset.svg_or_image_url}
@@ -813,11 +730,7 @@ export function StudentDashboard({
                   </div>
                   <div
                     className="rounded-xl border p-3.5 text-sm leading-relaxed"
-                    style={{
-                      backgroundColor: "var(--rs-surface)",
-                      borderColor: "var(--rs-border)",
-                      color: "var(--rs-text)",
-                    }}
+                    style={{ backgroundColor: "var(--rs-surface)", borderColor: "var(--rs-border)", color: "var(--rs-text)" }}
                   >
                     <p className="mb-1 text-[11px] font-bold uppercase tracking-wider" style={{ color: "var(--rs-cyan)" }}>
                       Hướng dẫn di chuyển
@@ -842,7 +755,6 @@ export function StudentDashboard({
               )}
             </div>
 
-            {/* Room Change History */}
             {detail.changes.length > 0 && (
               <div className="space-y-2.5">
                 <h3 className="text-xs font-bold uppercase tracking-wider" style={{ color: "var(--rs-text-muted)" }}>
@@ -853,16 +765,13 @@ export function StudentDashboard({
                     <div
                       key={c.id}
                       className="flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs"
-                      style={{
-                        backgroundColor: "var(--rs-emerald-soft)",
-                        borderColor: "var(--rs-emerald-border)",
-                      }}
+                      style={{ backgroundColor: "var(--rs-emerald-soft)", borderColor: "var(--rs-emerald-border)" }}
                     >
                       <span className="font-mono font-bold" style={{ color: "var(--rs-text)" }}>
                         {c.old_room_code} → <span style={{ color: "var(--rs-emerald)" }}>{c.new_room_code}</span>
                       </span>
                       <span className="font-mono text-[11px]" style={{ color: "var(--rs-text-secondary)" }}>
-                        Áp dụng lúc {c.applied_at.slice(0, 16).replace("T", " ")}
+                        Áp dụng lúc {formatDateTime(c.applied_at)}
                       </span>
                     </div>
                   ))}
