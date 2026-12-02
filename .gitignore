@@ -20,6 +20,9 @@ data/*.sqlite*
 .env
 .env*.local
 
+# Vercel local link metadata (per-developer account, never commit)
+.vercel/
+
 # Logs & OS
 *.log
 .DS_Store

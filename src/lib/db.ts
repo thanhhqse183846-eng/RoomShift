@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 
@@ -512,9 +513,19 @@ export function seedDatabase(db: DatabaseSync): void {
   }
 }
 
+export function resolveDefaultDbPath(): string {
+  if (process.env.ROOMSHIFT_DB_PATH) {
+    return process.env.ROOMSHIFT_DB_PATH;
+  }
+  // Vercel Functions mount /var/task as read-only; /tmp is writable for demo/ephemeral SQLite.
+  if (process.env.VERCEL === "1" || process.env.VERCEL === "true") {
+    return path.join(os.tmpdir(), "roomshift.db");
+  }
+  return path.join(process.cwd(), "data", "roomshift.db");
+}
+
 export function createDb(dbPath?: string): DatabaseSync {
-  const targetPath =
-    dbPath ?? process.env.ROOMSHIFT_DB_PATH ?? path.join(process.cwd(), "data", "roomshift.db");
+  const targetPath = dbPath ?? resolveDefaultDbPath();
 
   if (targetPath !== ":memory:") {
     fs.mkdirSync(path.dirname(targetPath), { recursive: true });
