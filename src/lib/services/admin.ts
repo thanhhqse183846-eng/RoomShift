@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import type { RoomFeatureInput } from "../admin-schemas";
+import { ISO_DATETIME_WITH_OFFSET_REGEX, type RoomFeatureInput } from "../admin-schemas";
 import { FEATURE_OPTIONS } from "../format";
 import { DomainError } from "./roomshift";
 
@@ -477,7 +477,8 @@ export function toggleRoomActive(
           `SELECT rc.id, rc.end_time, s.end_time as session_end_time
            FROM room_changes rc
            JOIN sessions s ON s.id = rc.session_id
-           WHERE rc.new_room_id = ?`
+           WHERE rc.new_room_id = ?
+             AND s.room_id = rc.new_room_id`
         )
         .all(roomId) as Array<{ id: string; end_time: string; session_end_time: string }>;
       const hasFutureChange = roomChanges.some(
@@ -540,8 +541,21 @@ export function createMaintenanceWindow(
   actorId: string,
   input: { roomId: string; startTime: string; endTime: string; reason: string }
 ): { maintenance: MaintenanceRow; conflictingSessions: ConflictingSessionRow[] } {
-  const startMs = Date.parse(input.startTime);
-  const endMs = Date.parse(input.endTime);
+  const rawStart = input.startTime.trim();
+  const rawEnd = input.endTime.trim();
+  if (
+    !ISO_DATETIME_WITH_OFFSET_REGEX.test(rawStart) ||
+    !ISO_DATETIME_WITH_OFFSET_REGEX.test(rawEnd)
+  ) {
+    throw new DomainError(
+      400,
+      "Thời gian bảo trì phải theo định dạng ISO-8601 kèm múi giờ",
+      "INVALID_TIME_RANGE"
+    );
+  }
+
+  const startMs = Date.parse(rawStart);
+  const endMs = Date.parse(rawEnd);
   if (Number.isNaN(startMs) || Number.isNaN(endMs) || endMs <= startMs) {
     throw new DomainError(
       400,
@@ -549,6 +563,9 @@ export function createMaintenanceWindow(
       "INVALID_TIME_RANGE"
     );
   }
+
+  const normalizedStartTime = new Date(startMs).toISOString();
+  const normalizedEndTime = new Date(endMs).toISOString();
 
   return withTransaction(db, () => {
     const room = db
@@ -581,13 +598,21 @@ export function createMaintenanceWindow(
     db.prepare(
       `INSERT INTO room_maintenance (id, room_id, start_time, end_time, reason, created_by, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?)`
-    ).run(id, input.roomId, input.startTime, input.endTime, input.reason, actorId, createdAt);
+    ).run(
+      id,
+      input.roomId,
+      normalizedStartTime,
+      normalizedEndTime,
+      input.reason,
+      actorId,
+      createdAt
+    );
 
     recordAuditLog(db, actorId, "CREATE_MAINTENANCE", "room_maintenance", id, {
       roomId: input.roomId,
       roomCode: room.code,
-      startTime: input.startTime,
-      endTime: input.endTime,
+      startTime: normalizedStartTime,
+      endTime: normalizedEndTime,
       reason: input.reason,
       conflictingSessionIds: conflictingSessions.map((s) => s.id),
     });

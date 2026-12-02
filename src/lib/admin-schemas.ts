@@ -50,18 +50,26 @@ export const ToggleRoomActiveSchema = z.object({
   isActive: z.boolean(),
 });
 
+export const ISO_DATETIME_WITH_OFFSET_REGEX =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
+
+const IsoDateTimeWithOffsetSchema = z
+  .string()
+  .trim()
+  .regex(
+    ISO_DATETIME_WITH_OFFSET_REGEX,
+    "Thời gian phải theo định dạng ISO-8601 kèm múi giờ (ví dụ: 2026-12-02T08:00:00+07:00 hoặc ...Z)"
+  )
+  .refine((v) => !Number.isNaN(Date.parse(v)), "Thời gian không hợp lệ");
+
 export const CreateMaintenanceSchema = z
   .object({
     roomId: z.string().trim().min(1, "Vui lòng chọn phòng"),
-    startTime: z.string().trim().min(1, "Vui lòng chọn thời gian bắt đầu"),
-    endTime: z.string().trim().min(1, "Vui lòng chọn thời gian kết thúc"),
+    startTime: IsoDateTimeWithOffsetSchema,
+    endTime: IsoDateTimeWithOffsetSchema,
     reason: z.string().trim().min(3, "Lý do bảo trì tối thiểu 3 ký tự").max(500),
   })
   .refine(
-    (data) => {
-      const start = Date.parse(data.startTime);
-      const end = Date.parse(data.endTime);
-      return !Number.isNaN(start) && !Number.isNaN(end) && end > start;
-    },
+    (data) => Date.parse(data.endTime) > Date.parse(data.startTime),
     { message: "Thời gian kết thúc phải sau thời gian bắt đầu", path: ["endTime"] }
   );

@@ -418,4 +418,76 @@ describe("US-22 Infrastructure CRUD & Soft Delete and US-23 Room Maintenance (Ta
     const eligible = findEligibleRooms(db, String(req.id));
     expect(eligible.some((r) => r.id === "r-201")).toBe(true);
   });
+
+  it("US-23 regression: rejects invalid/timezone-naive timestamps and normalizes mixed offsets (Z vs +07:00)", () => {
+    const db = setupSeededDb();
+
+    // Invalid format & timezone-naive strings must be rejected by schema
+    for (const badStart of ["2026/12/02 08:00", "2026-12-02T08:00", "2026-12-02T08:00:00"]) {
+      expect(() =>
+        CreateMaintenanceSchema.parse({
+          roomId: "r-201",
+          startTime: badStart,
+          endTime: "2026-12-02T10:00:00+07:00",
+          reason: "Kiểm tra định dạng thời gian",
+        })
+      ).toThrow();
+    }
+
+    // Service must also reject timezone-naive timestamps
+    expect(() =>
+      createMaintenanceWindow(db, "u-admin-1", {
+        roomId: "r-201",
+        startTime: "2026-12-02T08:00",
+        endTime: "2026-12-02T10:00:00+07:00",
+        reason: "Thiếu múi giờ",
+      })
+    ).toThrowError(DomainError);
+
+    // Mixed offset: ses-1 is 2026-12-02T07:30:00+07:00..09:30:00+07:00 (= 00:30Z..02:30Z)
+    // Maintenance in Z: 2026-12-02T01:00:00Z..02:00:00Z overlaps ses-1 and normalizes to UTC ISO
+    const mnt = createMaintenanceWindow(db, "u-admin-1", {
+      roomId: "r-201",
+      startTime: "2026-12-02T08:00:00+07:00",
+      endTime: "2026-12-02T02:00:00Z",
+      reason: "Bảo trì lệch múi giờ",
+    });
+    expect(mnt.maintenance.start_time).toBe("2026-12-02T01:00:00.000Z");
+    expect(mnt.maintenance.end_time).toBe("2026-12-02T02:00:00.000Z");
+
+    const req = createChangeRequest(db, "u-lec-1", {
+      sessionId: "ses-1",
+      reason: "Cần phòng đủ 40 chỗ",
+      studentCount: 40,
+      requiredFeatures: ["PROJECTOR", "AUDIO"],
+    });
+
+    expect(findEligibleRooms(db, String(req.id)).some((r) => r.id === "r-201")).toBe(false);
+    expect(() => approveChangeRequest(db, "u-coord-1", String(req.id), "r-201")).toThrowError(
+      DomainError
+    );
+  });
+
+  it("US-22 regression: toggleRoomActive does not block room if session moved into it then later moved out to another room", () => {
+    const db = setupSeededDb();
+
+    // Create a future session in r-102, move it into r-302 via room_changes, then move it out to r-202
+    const futureStart = new Date(Date.now() + 72 * 60 * 60 * 1000).toISOString();
+    const futureEnd = new Date(Date.now() + 74 * 60 * 60 * 1000).toISOString();
+    db.prepare(
+      "INSERT INTO sessions (id, class_id, lecturer_id, room_id, start_time, end_time, version) VALUES (?, ?, ?, ?, ?, ?, 1)"
+    ).run("ses-moved-out", "cls-2", "u-lec-2", "r-202", futureStart, futureEnd);
+    db.prepare(
+      `INSERT INTO change_requests (id, session_id, requester_id, reason, student_count, required_features_json, status, created_at, updated_at, version)
+       VALUES (?, ?, ?, ?, 35, '[]', 'APPROVED', ?, ?, 1)`
+    ).run("req-hist-1", "ses-moved-out", "u-lec-2", "Lịch sử cũ", futureStart, futureStart);
+    // Historical room_change pointing new_room_id = 'r-302', though session is now in 'r-202'
+    db.prepare(
+      `INSERT INTO room_changes (id, request_id, session_id, old_room_id, new_room_id, approved_by, applied_at, start_time, end_time)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run("rc-hist-1", "req-hist-1", "ses-moved-out", "r-102", "r-302", "u-coord-1", futureStart, futureStart, futureEnd);
+
+    const toggled = toggleRoomActive(db, "u-admin-1", "r-302", false);
+    expect(toggled.is_active).toBe(0);
+  });
 });
