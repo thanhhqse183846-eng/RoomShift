@@ -84,7 +84,9 @@ const ACTION_LABELS: Record<string, string> = {
   REQUESTED_REVISION: "Điều phối yêu cầu bổ sung",
   RESUBMITTED: "Giảng viên bổ sung & gửi lại",
   APPROVED: "Đã duyệt đổi phòng",
+  REASSIGNED: "Điều phối đổi lại phòng sau duyệt",
   REJECTED: "Từ chối yêu cầu",
+  EXPIRED: "Hệ thống tự động hết hạn",
 };
 
 export function LecturerDashboard({
@@ -163,7 +165,8 @@ export function LecturerDashboard({
     const revision = requests.filter((r) => r.status === "NEEDS_REVISION").length;
     const approved = requests.filter((r) => r.status === "APPROVED").length;
     const rejected = requests.filter((r) => r.status === "REJECTED").length;
-    return { totalSessions: sessions.length, pending, revision, approved, rejected };
+    const expired = requests.filter((r) => r.status === "EXPIRED").length;
+    return { totalSessions: sessions.length, pending, revision, approved, rejected, expired };
   }, [sessions, requests]);
 
   const visibleSessions = useMemo(() => {
@@ -279,10 +282,9 @@ export function LecturerDashboard({
   }
 
   async function handleMarkAllRead() {
-    const unread = notifications.filter((n) => !n.read_at);
-    if (unread.length === 0) return;
-    await Promise.all(unread.map((n) => fetch(`/api/notifications/${n.id}/read`, { method: "PATCH" })));
-    await loadData();
+    if (unreadCount === 0) return;
+    const res = await fetch("/api/notifications/read-all", { method: "PATCH" });
+    if (res.ok) await loadData();
   }
 
   function toggleFeature(code: string, list: string[], setter: (v: string[]) => void) {
@@ -540,6 +542,7 @@ export function LecturerDashboard({
                   { id: "NEEDS_REVISION", label: `Cần bổ sung (${stats.revision})` },
                   { id: "APPROVED", label: `Đã duyệt (${stats.approved})` },
                   { id: "REJECTED", label: `Từ chối (${stats.rejected})` },
+                  { id: "EXPIRED", label: `Hết hạn (${stats.expired})` },
                 ].map((tab) => {
                   const active = statusFilter === tab.id;
                   return (

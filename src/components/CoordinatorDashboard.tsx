@@ -16,8 +16,10 @@ import {
   Lock,
   MessageSquareWarning,
   RefreshCw,
+  Repeat,
   Search,
   Sparkles,
+  TimerOff,
   Users,
   X,
 } from "lucide-react";
@@ -62,6 +64,13 @@ interface CoordRequestDetail extends CoordRequest {
     created_at: string;
   }>;
   roomChange: { old_room_code: string; new_room_code: string; applied_at: string } | null;
+  roomChanges?: Array<{
+    id: string;
+    old_room_code: string;
+    new_room_code: string;
+    applied_at: string;
+    approved_by_name?: string;
+  }>;
 }
 
 interface EligibleRoom {
@@ -123,6 +132,12 @@ export function CoordinatorDashboard({
   const [revisionComment, setRevisionComment] = useState("");
   const [rejectReason, setRejectReason] = useState("");
 
+  // US-15 policy flag, US-16 expire sweep, US-17 reassign mode
+  const [allowReject, setAllowReject] = useState(true);
+  const [expiring, setExpiring] = useState(false);
+  const [reassignMode, setReassignMode] = useState(false);
+  const [reassignReason, setReassignReason] = useState("");
+
   const loadRequests = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -132,18 +147,21 @@ export function CoordinatorDashboard({
       if (filterCampus) params.set("campusId", filterCampus);
       if (filterStatus) params.set("status", filterStatus);
 
-      const [reqRes, cmpRes, ntfRes] = await Promise.all([
+      const [reqRes, cmpRes, ntfRes, setRes] = await Promise.all([
         fetch(`/api/coordinator/requests?${params.toString()}`),
         fetch("/api/campuses"),
         fetch("/api/notifications"),
+        fetch("/api/settings"),
       ]);
       if (!reqRes.ok || !cmpRes.ok) throw new Error("Không thể tải danh sách yêu cầu");
       const reqData = await reqRes.json();
       const cmpData = await cmpRes.json();
       const ntfData = ntfRes.ok ? await ntfRes.json() : { notifications: [] };
+      const setData = setRes.ok ? await setRes.json() : { settings: { allowReject: true } };
       setRequests(reqData.requests ?? []);
       setCampuses(cmpData.campuses ?? []);
       setNotifications(ntfData.notifications ?? []);
+      setAllowReject(Boolean(setData.settings?.allowReject ?? true));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Đã xảy ra lỗi");
     } finally {
@@ -244,6 +262,8 @@ export function CoordinatorDashboard({
     setActionPanel("none");
     setRevisionComment("");
     setRejectReason("");
+    setReassignMode(false);
+    setReassignReason("");
     setEligibleRooms([]);
 
     const detailPromise = fetch(`/api/coordinator/requests/${req.id}`)
@@ -257,6 +277,66 @@ export function CoordinatorDashboard({
       await Promise.all([detailPromise, searchRooms(req.id)]);
     } else {
       await detailPromise;
+    }
+  }
+
+  async function handleStartReassign() {
+    if (!activeReq) return;
+    setReassignMode(true);
+    setReassignReason("");
+    setSelectedRoom(null);
+    setActionError(null);
+    await searchRooms(activeReq.id);
+  }
+
+  async function handleReassign() {
+    if (!activeReq || !selectedRoom) return;
+    setSubmitting(true);
+    setActionError(null);
+    try {
+      const res = await fetch(`/api/coordinator/requests/${activeReq.id}/reassign`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          targetRoomId: selectedRoom.id,
+          reason: reassignReason,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setActionError(data.error ?? "Đổi lại phòng thất bại");
+        await searchRooms(activeReq.id);
+        return;
+      }
+      const msg = `Đã đổi lại phòng sau duyệt lớp ${activeReq.class_code}: ${activeReq.current_room_code} → ${selectedRoom.code} và thông báo lại tới lớp.`;
+      setActiveReq(null);
+      setReassignMode(false);
+      setToast(msg);
+      await loadRequests();
+    } catch {
+      setActionError("Lỗi kết nối khi đổi lại phòng");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleExpireOverdue() {
+    setExpiring(true);
+    try {
+      const res = await fetch("/api/coordinator/requests/expire", { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error ?? "Không thể quét yêu cầu hết hạn");
+        return;
+      }
+      setToast(
+        data.expiredCount > 0
+          ? `Đã tự động chuyển ${data.expiredCount} yêu cầu quá giờ sang trạng thái Hết hạn (EXPIRED).`
+          : "Không có yêu cầu quá giờ nào cần chuyển hết hạn."
+      );
+      await loadRequests();
+    } finally {
+      setExpiring(false);
     }
   }
 
@@ -359,10 +439,9 @@ export function CoordinatorDashboard({
   }
 
   async function handleMarkAllRead() {
-    const unread = notifications.filter((n) => !n.read_at);
-    if (unread.length === 0) return;
-    await Promise.all(unread.map((n) => fetch(`/api/notifications/${n.id}/read`, { method: "PATCH" })));
-    await loadRequests();
+    if (unreadCount === 0) return;
+    const res = await fetch("/api/notifications/read-all", { method: "PATCH" });
+    if (res.ok) await loadRequests();
   }
 
   const hasFilters = Boolean(filterDate || filterCampus || filterStatus || searchText);
@@ -528,23 +607,39 @@ export function CoordinatorDashboard({
                   <Filter className="h-4 w-4" style={{ color: "var(--rs-primary)" }} aria-hidden="true" />
                   <span>Bộ lọc hàng đợi</span>
                 </h2>
-                {hasFilters && (
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => {
-                      setFilterDate("");
-                      setFilterCampus("");
-                      setFilterStatus("");
-                      setSearchText("");
-                      setActiveNav("all");
+                    disabled={expiring}
+                    onClick={() => void handleExpireOverdue()}
+                    className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-all hover:opacity-90 disabled:opacity-60"
+                    style={{
+                      backgroundColor: "var(--rs-surface-2)",
+                      borderColor: "var(--rs-border)",
+                      color: "var(--rs-text-secondary)",
                     }}
-                    className="inline-flex items-center gap-1 text-xs font-semibold hover:underline"
-                    style={{ color: "var(--rs-rose)" }}
                   >
-                    <X className="h-3.5 w-3.5" />
-                    Xóa bộ lọc
+                    <TimerOff className="h-3.5 w-3.5" />
+                    <span>{expiring ? "Đang quét..." : "Quét quá hạn (EXPIRED)"}</span>
                   </button>
-                )}
+                  {hasFilters && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFilterDate("");
+                        setFilterCampus("");
+                        setFilterStatus("");
+                        setSearchText("");
+                        setActiveNav("all");
+                      }}
+                      className="inline-flex items-center gap-1 text-xs font-semibold hover:underline"
+                      style={{ color: "var(--rs-rose)" }}
+                    >
+                      <X className="h-3.5 w-3.5" />
+                      Xóa bộ lọc
+                    </button>
+                  )}
+                </div>
               </div>
 
               <search className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -618,6 +713,7 @@ export function CoordinatorDashboard({
                     <option value="NEEDS_REVISION">Cần bổ sung (NEEDS_REVISION)</option>
                     <option value="APPROVED">Đã duyệt (APPROVED)</option>
                     <option value="REJECTED">Từ chối (REJECTED)</option>
+                    <option value="EXPIRED">Hết hạn (EXPIRED)</option>
                   </select>
                 </div>
               </search>
@@ -758,7 +854,7 @@ export function CoordinatorDashboard({
         footer={
           activeReq && (
             <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-              {selectedRoom && activeReq.status === "PENDING" ? (
+              {selectedRoom && (activeReq.status === "PENDING" || (activeReq.status === "APPROVED" && reassignMode)) ? (
                 <div className="flex flex-wrap items-center gap-3">
                   <div
                     className="inline-flex items-center gap-2 rounded-xl border px-3 py-2 font-mono text-sm font-bold"
@@ -782,7 +878,9 @@ export function CoordinatorDashboard({
                 <p className="text-xs" style={{ color: "var(--rs-text-muted)" }}>
                   {activeReq.status === "PENDING"
                     ? "Chọn một phòng trống phù hợp bên phải để duyệt đổi phòng."
-                    : "Yêu cầu này không ở trạng thái chờ duyệt."}
+                    : activeReq.status === "APPROVED" && reassignMode
+                      ? "Chọn phòng thay thế mới bên phải để cập nhật lại phòng & thông báo tới lớp."
+                      : "Yêu cầu này không ở trạng thái chờ duyệt."}
                 </p>
               )}
 
@@ -809,6 +907,18 @@ export function CoordinatorDashboard({
                   >
                     <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
                     <span>{submitting ? "Đang xác nhận..." : "Xác nhận duyệt đổi phòng"}</span>
+                  </button>
+                )}
+                {selectedRoom && activeReq.status === "APPROVED" && reassignMode && (
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => void handleReassign()}
+                    className="inline-flex min-h-11 items-center gap-2 rounded-xl px-5 py-2 text-sm font-semibold text-white transition-all hover:brightness-110 disabled:opacity-60"
+                    style={{ backgroundColor: "var(--rs-primary)", boxShadow: "var(--rs-primary-glow)" }}
+                  >
+                    <Repeat className="h-4 w-4" aria-hidden="true" />
+                    <span>{submitting ? "Đang cập nhật..." : "Xác nhận đổi lại & Báo lớp"}</span>
                   </button>
                 )}
               </div>
@@ -895,28 +1005,80 @@ export function CoordinatorDashboard({
                 </div>
               </div>
 
+              {/* Approved Immutable History Chain & US-17 Reassign Trigger */}
               {reqDetail?.roomChange && (
                 <div
-                  className="rounded-2xl border p-4"
+                  className="space-y-3 rounded-2xl border p-4"
                   style={{ backgroundColor: "var(--rs-emerald-soft)", borderColor: "var(--rs-emerald-border)" }}
                 >
                   <p className="text-xs font-bold uppercase" style={{ color: "var(--rs-emerald)" }}>
-                    Quyết định đã áp dụng
+                    Chuỗi quyết định đổi phòng (Bất biến)
                   </p>
-                  <p className="mt-1 font-mono text-base font-bold" style={{ color: "var(--rs-text)" }}>
-                    {reqDetail.roomChange.old_room_code} → {reqDetail.roomChange.new_room_code}
-                  </p>
+                  <div className="space-y-1.5">
+                    {(reqDetail.roomChanges && reqDetail.roomChanges.length > 0
+                      ? reqDetail.roomChanges
+                      : [
+                          {
+                            id: "latest",
+                            old_room_code: reqDetail.roomChange.old_room_code,
+                            new_room_code: reqDetail.roomChange.new_room_code,
+                            applied_at: reqDetail.roomChange.applied_at,
+                          },
+                        ]
+                    ).map((rc, idx) => (
+                      <div key={rc.id} className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-mono font-bold" style={{ color: "var(--rs-text)" }}>
+                          Lần {idx + 1}: {rc.old_room_code} → {rc.new_room_code}
+                        </span>
+                        <span className="font-mono text-[10px]" style={{ color: "var(--rs-text-secondary)" }}>
+                          {formatDateTime(rc.applied_at)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+
+                  {activeReq.status === "APPROVED" && !reassignMode && (
+                    <button
+                      type="button"
+                      onClick={() => void handleStartReassign()}
+                      className="inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold transition-all hover:opacity-90"
+                      style={{
+                        backgroundColor: "var(--rs-surface)",
+                        borderColor: "var(--rs-primary-border)",
+                        color: "var(--rs-primary)",
+                      }}
+                    >
+                      <Repeat className="h-3.5 w-3.5" />
+                      <span>Đổi lại phòng khác sau duyệt (US-17)</span>
+                    </button>
+                  )}
+
+                  {activeReq.status === "APPROVED" && reassignMode && (
+                    <div className="space-y-2 border-t pt-2.5" style={{ borderColor: "var(--rs-emerald-border)" }}>
+                      <label htmlFor="reassign-reason" className="block text-[11px] font-bold uppercase" style={{ color: "var(--rs-text-secondary)" }}>
+                        Lý do đổi lại phòng (tùy chọn)
+                      </label>
+                      <input
+                        id="reassign-reason"
+                        type="text"
+                        value={reassignReason}
+                        onChange={(e) => setReassignReason(e.target.value)}
+                        placeholder="Ví dụ: Phòng A1.201 phát sinh sự cố thiết bị..."
+                        className="rs-input min-h-9 w-full rounded-xl px-3 py-1.5 text-xs"
+                      />
+                    </div>
+                  )}
                 </div>
               )}
 
-              {/* Revision & Reject Controls */}
+              {/* Revision & Policy-Controlled Reject Controls (US-14 & US-15) */}
               {activeReq.status === "PENDING" && (
                 <div
                   className="space-y-3 rounded-2xl border p-4"
                   style={{ backgroundColor: "var(--rs-surface-2)", borderColor: "var(--rs-border)" }}
                 >
                   {actionPanel === "none" ? (
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <div className={`grid grid-cols-1 gap-2 ${allowReject ? "sm:grid-cols-2" : ""}`}>
                       <button
                         type="button"
                         onClick={() => setActionPanel("revision")}
@@ -930,19 +1092,21 @@ export function CoordinatorDashboard({
                         <MessageSquareWarning className="h-4 w-4" aria-hidden="true" />
                         <span>Yêu cầu bổ sung</span>
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => setActionPanel("reject")}
-                        className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-opacity hover:opacity-90"
-                        style={{
-                          backgroundColor: "var(--rs-rose-soft)",
-                          borderColor: "var(--rs-rose-border)",
-                          color: "var(--rs-rose)",
-                        }}
-                      >
-                        <Ban className="h-4 w-4" aria-hidden="true" />
-                        <span>Từ chối yêu cầu</span>
-                      </button>
+                      {allowReject && (
+                        <button
+                          type="button"
+                          onClick={() => setActionPanel("reject")}
+                          className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-opacity hover:opacity-90"
+                          style={{
+                            backgroundColor: "var(--rs-rose-soft)",
+                            borderColor: "var(--rs-rose-border)",
+                            color: "var(--rs-rose)",
+                          }}
+                        >
+                          <Ban className="h-4 w-4" aria-hidden="true" />
+                          <span>Từ chối yêu cầu</span>
+                        </button>
+                      )}
                     </div>
                   ) : actionPanel === "revision" ? (
                     <form onSubmit={handleRequestRevision} className="space-y-3">
@@ -1060,7 +1224,7 @@ export function CoordinatorDashboard({
                     Lọc cứng: cùng cơ sở, hoạt động, không bảo trì, ≥ {activeReq.student_count} chỗ, đủ thiết bị & không trùng giờ
                   </p>
                 </div>
-                {activeReq.status === "PENDING" && (
+                {(activeReq.status === "PENDING" || (activeReq.status === "APPROVED" && reassignMode)) && (
                   <button
                     type="button"
                     onClick={() => void searchRooms(activeReq.id)}
@@ -1092,12 +1256,14 @@ export function CoordinatorDashboard({
                 </div>
               )}
 
-              {activeReq.status !== "PENDING" ? (
+              {activeReq.status !== "PENDING" && !(activeReq.status === "APPROVED" && reassignMode) ? (
                 <div
                   className="rounded-2xl border border-dashed p-8 text-center text-sm"
                   style={{ borderColor: "var(--rs-border)", color: "var(--rs-text-muted)" }}
                 >
-                  Yêu cầu đang ở trạng thái <strong>{activeReq.status}</strong> — chỉ tra cứu & duyệt phòng khi trạng thái là PENDING.
+                  {activeReq.status === "APPROVED"
+                    ? "Buổi học đã được duyệt. Nhấn “Đổi lại phòng khác sau duyệt (US-17)” ở cột trái nếu cần điều chuyển sang phòng khác."
+                    : `Yêu cầu đang ở trạng thái ${activeReq.status} — chỉ tra cứu & duyệt phòng khi trạng thái là PENDING.`}
                 </div>
               ) : roomsLoading ? (
                 <div role="status" className="space-y-3">

@@ -139,14 +139,13 @@ export function StudentDashboard({
   }
 
   async function handleMarkAllRead() {
-    const unread = notifications.filter((n) => !n.read_at);
-    if (unread.length === 0) return;
+    if (unreadCount === 0) return;
     setMarkingAll(true);
     try {
-      await Promise.all(
-        unread.map((n) => fetch(`/api/student/notifications/${n.id}/read`, { method: "PATCH" }))
-      );
-      await loadData();
+      const res = await fetch("/api/student/notifications/read-all", { method: "PATCH" });
+      if (res.ok) {
+        await loadData();
+      }
     } finally {
       setMarkingAll(false);
     }
