@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { createDb, hashPassword, initSchema, seedDatabase } from "@/lib/db";
 import { RoleSchema } from "@/lib/schemas";
-import { CreateMaintenanceSchema } from "@/lib/admin-schemas";
+import { CreateMaintenanceSchema, UpsertSessionSchema } from "@/lib/admin-schemas";
 import {
   DomainError,
   approveChangeRequest,
@@ -11,14 +11,22 @@ import {
   findEligibleRooms,
 } from "@/lib/services/roomshift";
 import {
+  commitCsvImport,
   createMaintenanceWindow,
+  listAcademics,
   listInfrastructure,
   listMaintenanceWindows,
+  previewCsvImport,
   toggleRoomActive,
   upsertBuilding,
   upsertCampus,
+  upsertClass,
+  upsertEnrollment,
   upsertFloor,
   upsertRoom,
+  upsertSemester,
+  upsertSession,
+  upsertSubject,
 } from "@/lib/services/admin";
 
 describe("Admin Role & Additive Schema Migration (Task 1)", () => {
@@ -489,5 +497,295 @@ describe("US-22 Infrastructure CRUD & Soft Delete and US-23 Room Maintenance (Ta
 
     const toggled = toggleRoomActive(db, "u-admin-1", "r-302", false);
     expect(toggled.is_active).toBe(0);
+  });
+});
+
+describe("US-24 Academic Data CRUD and US-25 CSV Import Preview/Commit (Task 3)", () => {
+  const openDbs: DatabaseSync[] = [];
+
+  function setupSeededDb(): DatabaseSync {
+    const db = createDb(":memory:");
+    seedDatabase(db);
+    openDbs.push(db);
+    return db;
+  }
+
+  afterEach(() => {
+    while (openDbs.length > 0) {
+      openDbs.pop()?.close();
+    }
+  });
+
+  it("US-24: upsertSemester, upsertSubject, upsertClass, upsertEnrollment create/update records and write audit_logs", () => {
+    const db = setupSeededDb();
+
+    const sem = upsertSemester(db, "u-admin-1", {
+      code: "FALL2026",
+      name: "Học kỳ Mùa Thu 2026",
+      startDate: "2026-09-01",
+      endDate: "2026-12-31",
+      isActive: true,
+    });
+    expect(sem.code).toBe("FALL2026");
+
+    const updatedSem = upsertSemester(db, "u-admin-1", {
+      id: sem.id,
+      code: "FALL2026",
+      name: "Học kỳ Fall 2026",
+      startDate: "2026-09-01",
+      endDate: "2026-12-31",
+      isActive: true,
+    });
+    expect(updatedSem.name).toBe("Học kỳ Fall 2026");
+
+    const subj = upsertSubject(db, "u-admin-1", {
+      code: "SWP391",
+      name: "Software Development Project",
+      credits: 3,
+    });
+    expect(subj.code).toBe("SWP391");
+
+    const updatedSubj = upsertSubject(db, "u-admin-1", {
+      id: subj.id,
+      code: "SWP391",
+      name: "Đồ án Phát triển Phần mềm",
+      credits: 4,
+    });
+    expect(updatedSubj.credits).toBe(4);
+
+    const cls = upsertClass(db, "u-admin-1", {
+      code: "SE1803",
+      name: "Kỹ thuật phần mềm 1803",
+    });
+    expect(cls.code).toBe("SE1803");
+
+    const updatedCls = upsertClass(db, "u-admin-1", {
+      id: cls.id,
+      code: "SE1803",
+      name: "KTPM 1803",
+    });
+    expect(updatedCls.name).toBe("KTPM 1803");
+
+    const enr = upsertEnrollment(db, "u-admin-1", {
+      classId: cls.id,
+      studentId: "u-stu-1",
+    });
+    expect(enr.class_id).toBe(cls.id);
+    expect(enr.student_id).toBe("u-stu-1");
+
+    const academics = listAcademics(db);
+    expect(academics.semesters.some((s) => s.id === sem.id && s.name === "Học kỳ Fall 2026")).toBe(true);
+    expect(academics.subjects.some((s) => s.id === subj.id && s.credits === 4)).toBe(true);
+    expect(academics.classes.some((c) => c.id === cls.id && c.name === "KTPM 1803")).toBe(true);
+    expect(academics.enrollments.some((e) => e.id === enr.id)).toBe(true);
+
+    const logs = db
+      .prepare("SELECT action, target_type, target_id FROM audit_logs")
+      .all() as Array<{ action: string; target_type: string; target_id: string }>;
+    expect(logs.some((l) => l.target_type === "semester" && l.target_id === sem.id)).toBe(true);
+    expect(logs.some((l) => l.target_type === "subject" && l.target_id === subj.id)).toBe(true);
+    expect(logs.some((l) => l.target_type === "class" && l.target_id === cls.id)).toBe(true);
+    expect(logs.some((l) => l.target_type === "enrollment" && l.target_id === enr.id)).toBe(true);
+  });
+
+  it("US-24: upsertSession validates ISO offset timestamps and detects room AND lecturer conflicts (SESSION_CONFLICT)", () => {
+    const db = setupSeededDb();
+
+    // Schema must reject timezone-naive session timestamps
+    expect(() =>
+      UpsertSessionSchema.parse({
+        classId: "cls-1",
+        lecturerId: "u-lec-1",
+        roomId: "r-302",
+        startTime: "2026-12-03T08:00:00",
+        endTime: "2026-12-03T10:00:00+07:00",
+      })
+    ).toThrow();
+
+    // ses-1: u-lec-1 in r-101 from 2026-12-02T07:30:00+07:00 to 09:30:00+07:00
+    // 1. Room conflict (different lecturer u-lec-2 in r-101 overlapping 08:00-09:00, even with Z offset!)
+    let roomErr: unknown;
+    try {
+      upsertSession(db, "u-admin-1", {
+        classId: "cls-2",
+        lecturerId: "u-lec-2",
+        roomId: "r-101",
+        startTime: "2026-12-02T01:00:00Z", // 08:00+07:00
+        endTime: "2026-12-02T02:00:00Z", // 09:00+07:00
+      });
+    } catch (e) {
+      roomErr = e;
+    }
+    expect(roomErr).toBeInstanceOf(DomainError);
+    expect((roomErr as DomainError).statusCode).toBe(409);
+    expect((roomErr as DomainError).code).toBe("SESSION_CONFLICT");
+
+    // 2. Lecturer conflict (u-lec-1 in free room r-302 overlapping 08:00-09:00)
+    let lecErr: unknown;
+    try {
+      upsertSession(db, "u-admin-1", {
+        classId: "cls-1",
+        lecturerId: "u-lec-1",
+        roomId: "r-302",
+        startTime: "2026-12-02T08:00:00+07:00",
+        endTime: "2026-12-02T09:00:00+07:00",
+      });
+    } catch (e) {
+      lecErr = e;
+    }
+    expect(lecErr).toBeInstanceOf(DomainError);
+    expect((lecErr as DomainError).statusCode).toBe(409);
+    expect((lecErr as DomainError).code).toBe("SESSION_CONFLICT");
+
+    // 3. Adjacent non-overlapping session in r-101 for u-lec-1 succeeds (09:30 already taken by ses-3 for u-lec-1, so 11:30-13:30)
+    const created = upsertSession(db, "u-admin-1", {
+      classId: "cls-1",
+      lecturerId: "u-lec-1",
+      roomId: "r-101",
+      startTime: "2026-12-02T11:30:00+07:00",
+      endTime: "2026-12-02T13:30:00+07:00",
+    });
+    expect(created.room_id).toBe("r-101");
+  });
+
+  it("US-24: updating a session with an APPROVED room_change requires confirmApprovedOverride: true", () => {
+    const db = setupSeededDb();
+
+    // Create & approve a change request for ses-1 (moves ses-1 to r-201)
+    const req = createChangeRequest(db, "u-lec-1", {
+      sessionId: "ses-1",
+      reason: "Cần phòng đủ 40 chỗ",
+      studentCount: 40,
+      requiredFeatures: ["PROJECTOR", "AUDIO"],
+    });
+    approveChangeRequest(db, "u-coord-1", String(req.id), "r-201");
+
+    // Attempting to update ses-1 without confirmApprovedOverride must throw APPROVED_CHANGE_WARNING
+    let warnErr: unknown;
+    try {
+      upsertSession(db, "u-admin-1", {
+        id: "ses-1",
+        classId: "cls-1",
+        lecturerId: "u-lec-1",
+        roomId: "r-302",
+        startTime: "2026-12-02T07:30:00+07:00",
+        endTime: "2026-12-02T09:30:00+07:00",
+      });
+    } catch (e) {
+      warnErr = e;
+    }
+    expect(warnErr).toBeInstanceOf(DomainError);
+    expect((warnErr as DomainError).statusCode).toBe(409);
+    expect((warnErr as DomainError).code).toBe("APPROVED_CHANGE_WARNING");
+
+    // Passing confirmApprovedOverride: true succeeds and writes audit_logs
+    const updated = upsertSession(db, "u-admin-1", {
+      id: "ses-1",
+      classId: "cls-1",
+      lecturerId: "u-lec-1",
+      roomId: "r-302",
+      startTime: "2026-12-02T07:30:00+07:00",
+      endTime: "2026-12-02T09:30:00+07:00",
+      confirmApprovedOverride: true,
+    });
+    expect(updated.room_id).toBe("r-302");
+
+    const log = db
+      .prepare(
+        "SELECT action, target_type, target_id, detail_json FROM audit_logs WHERE target_type = 'session' AND target_id = 'ses-1' ORDER BY created_at DESC LIMIT 1"
+      )
+      .get() as { action: string; target_type: string; target_id: string; detail_json: string } | undefined;
+    expect(log?.action).toBe("UPDATE_SESSION");
+    expect(JSON.parse(log?.detail_json || "{}").confirmApprovedOverride).toBe(true);
+  });
+
+  it("US-25: previewCsvImport parses BOM + CRLF/LF CSV cleanly without mutating DB and reports 1-based row errors & duplicates", () => {
+    const db = setupSeededDb();
+    const roomCountBefore = (db.prepare("SELECT COUNT(*) as c FROM rooms").get() as { c: number }).c;
+
+    const csvWithBomAndCrlf =
+      "\uFEFFcode,campusId,building,floor,capacity,features\r\n" +
+      'C1.101,c-1,"Tòa C1",Tầng 1,45,PROJECTOR|AUDIO\r\n' +
+      "A1.101,c-1,Tòa A1,Tầng 1,35,PROJECTOR\r\n" + // already exists in DB -> duplicate
+      ",c-1,Tòa C1,Tầng 1,30,PROJECTOR\r\n" + // row 3: missing code
+      "C1.102,c-999,Tòa C1,Tầng 1,40,AUDIO\r\n" + // row 4: unknown campusId
+      "C1.103,c-1,Tòa C1,Tầng 1,-5,AUDIO\n"; // row 5: invalid capacity
+
+    const preview = previewCsvImport(db, "rooms", csvWithBomAndCrlf);
+
+    expect(preview.totalRows).toBe(5);
+    expect(preview.validRows).toHaveLength(1);
+    expect(preview.validRows[0]).toMatchObject({
+      rowNumber: 1,
+      code: "C1.101",
+      campusId: "c-1",
+      capacity: 45,
+    });
+    expect(preview.duplicateRows).toHaveLength(1);
+    expect(preview.duplicateRows[0]?.rowNumber).toBe(2);
+    expect(preview.errors).toHaveLength(3);
+    expect(preview.errors.map((e) => e.rowNumber)).toEqual([3, 4, 5]);
+    expect(preview.errors[0]?.message).toMatch(/mã phòng/i);
+    expect(preview.errors[1]?.message).toMatch(/cơ sở/i);
+    expect(preview.errors[2]?.message).toMatch(/sức chứa/i);
+
+    // Must NOT mutate DB during preview
+    const roomCountAfter = (db.prepare("SELECT COUNT(*) as c FROM rooms").get() as { c: number }).c;
+    expect(roomCountAfter).toBe(roomCountBefore);
+  });
+
+  it("US-25: commitCsvImport inserts valid rows idempotently, skips invalid rows without breaking valid ones, and supports sessions CSV", () => {
+    const db = setupSeededDb();
+
+    const roomsCsv =
+      "\uFEFFcode,campusId,building,floor,capacity,features\r\n" +
+      "C2.101,c-1,Tòa C2,Tầng 1,50,PROJECTOR|AUDIO\r\n" +
+      "C2.BAD,c-1,Tòa C2,Tầng 1,0,PROJECTOR\r\n" +
+      "C2.102,c-2,Tòa C2,Tầng 2,60,COMPUTER_LAB\r\n";
+
+    // First commit: inserts 2 valid rooms, skips 1 invalid row
+    const commit1 = commitCsvImport(db, "u-admin-1", "rooms", roomsCsv);
+    expect(commit1.inserted).toBe(2);
+    expect(commit1.skipped).toBe(1);
+    expect(commit1.errors).toHaveLength(1);
+    expect(commit1.errors[0]?.rowNumber).toBe(2);
+
+    // Second commit with same file: idempotent — 0 inserted, no duplicates created
+    const commit2 = commitCsvImport(db, "u-admin-1", "rooms", roomsCsv);
+    expect(commit2.inserted).toBe(0);
+    expect(commit2.skipped).toBe(3);
+    expect(commit2.errors).toHaveLength(1);
+
+    const c2Rows = db
+      .prepare("SELECT code FROM rooms WHERE code IN ('C2.101', 'C2.102')")
+      .all() as Array<{ code: string }>;
+    expect(c2Rows).toHaveLength(2);
+
+    // Sessions CSV preview & commit
+    const sessionsCsv =
+      "classId,lecturerId,roomId,startTime,endTime\n" +
+      "cls-1,u-lec-1,r-302,2026-12-04T07:30:00+07:00,2026-12-04T09:30:00+07:00\n" +
+      "cls-2,u-lec-2,r-101,2026-12-02T08:00:00+07:00,2026-12-02T09:00:00+07:00\n" + // conflicts with ses-1 on r-101
+      "cls-1,u-lec-1,r-302,2026-12-04T10:00:00,2026-12-04T11:30:00+07:00\n"; // missing timezone offset
+
+    const sesPreview = previewCsvImport(db, "sessions", sessionsCsv);
+    expect(sesPreview.totalRows).toBe(3);
+    expect(sesPreview.validRows).toHaveLength(1);
+    expect(sesPreview.errors).toHaveLength(2);
+
+    const sesCommit1 = commitCsvImport(db, "u-admin-1", "sessions", sessionsCsv);
+    expect(sesCommit1.inserted).toBe(1);
+    expect(sesCommit1.skipped).toBe(2);
+    expect(sesCommit1.errors).toHaveLength(2);
+
+    // Re-running sessions CSV is idempotent
+    const sesCommit2 = commitCsvImport(db, "u-admin-1", "sessions", sessionsCsv);
+    expect(sesCommit2.inserted).toBe(0);
+    expect(sesCommit2.skipped).toBe(3);
+
+    const auditLogs = db
+      .prepare("SELECT action, target_type FROM audit_logs WHERE target_type = 'import'")
+      .all() as Array<{ action: string; target_type: string }>;
+    expect(auditLogs.length).toBeGreaterThanOrEqual(4);
   });
 });

@@ -73,3 +73,67 @@ export const CreateMaintenanceSchema = z
     (data) => Date.parse(data.endTime) > Date.parse(data.startTime),
     { message: "Thời gian kết thúc phải sau thời gian bắt đầu", path: ["endTime"] }
   );
+
+const IsoDateSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Ngày phải theo định dạng YYYY-MM-DD")
+  .refine((v) => !Number.isNaN(Date.parse(`${v}T00:00:00Z`)), "Ngày không hợp lệ");
+
+export const UpsertSemesterSchema = z
+  .object({
+    id: z.string().trim().min(1).optional(),
+    code: z.string().trim().min(1, "Mã học kỳ không được để trống").max(50),
+    name: z.string().trim().min(2, "Tên học kỳ tối thiểu 2 ký tự").max(200),
+    startDate: IsoDateSchema,
+    endDate: IsoDateSchema,
+    isActive: z.boolean().optional(),
+  })
+  .refine(
+    (data) => Date.parse(`${data.endDate}T00:00:00Z`) > Date.parse(`${data.startDate}T00:00:00Z`),
+    { message: "Ngày kết thúc phải sau ngày bắt đầu", path: ["endDate"] }
+  );
+
+export const UpsertSubjectSchema = z.object({
+  id: z.string().trim().min(1).optional(),
+  code: z.string().trim().min(1, "Mã môn học không được để trống").max(50),
+  name: z.string().trim().min(2, "Tên môn học tối thiểu 2 ký tự").max(200),
+  credits: z.number().int("Số tín chỉ phải là số nguyên").min(1, "Số tín chỉ tối thiểu là 1").max(20).default(3),
+});
+
+export const UpsertClassSchema = z.object({
+  id: z.string().trim().min(1).optional(),
+  code: z.string().trim().min(1, "Mã lớp học không được để trống").max(50),
+  name: z.string().trim().min(2, "Tên lớp học tối thiểu 2 ký tự").max(200),
+});
+
+export const UpsertEnrollmentSchema = z.object({
+  id: z.string().trim().min(1).optional(),
+  classId: z.string().trim().min(1, "Vui lòng chọn lớp học"),
+  studentId: z.string().trim().min(1, "Vui lòng chọn sinh viên"),
+});
+
+export const UpsertSessionSchema = z
+  .object({
+    id: z.string().trim().min(1).optional(),
+    classId: z.string().trim().min(1, "Vui lòng chọn lớp học"),
+    lecturerId: z.string().trim().min(1, "Vui lòng chọn giảng viên"),
+    roomId: z.string().trim().min(1, "Vui lòng chọn phòng học"),
+    startTime: IsoDateTimeWithOffsetSchema,
+    endTime: IsoDateTimeWithOffsetSchema,
+    confirmApprovedOverride: z.boolean().optional(),
+  })
+  .refine(
+    (data) => Date.parse(data.endTime) > Date.parse(data.startTime),
+    { message: "Thời gian kết thúc phải sau thời gian bắt đầu", path: ["endTime"] }
+  );
+
+export const CsvEntityTypeSchema = z.enum(["rooms", "sessions"]);
+export type CsvEntityType = z.infer<typeof CsvEntityTypeSchema>;
+
+export const CsvImportRequestSchema = z.object({
+  entityType: CsvEntityTypeSchema,
+  csvText: z.string().min(1, "Nội dung CSV không được để trống"),
+  mode: z.enum(["preview", "commit"]).optional(),
+  action: z.enum(["preview", "commit"]).optional(),
+});
