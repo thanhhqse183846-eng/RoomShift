@@ -1999,11 +1999,20 @@ export interface OutboxJobRow {
   new_room_code: string | null;
 }
 
-function escapeCsvCell(value: string): string {
-  if (value.includes(",") || value.includes('"') || value.includes("\n") || value.includes("\r")) {
-    return `"${value.replace(/"/g, '""')}"`;
+const CSV_FORMULA_PREFIX_REGEX = /^[\t\r ]*[=+\-@]|^[\t\r]/;
+
+/** Escapes a CSV cell per RFC-4180 after neutralizing spreadsheet formula prefixes. */
+export function escapeCsvCell(value: string): string {
+  const safeValue = CSV_FORMULA_PREFIX_REGEX.test(value) ? `'${value}` : value;
+  if (
+    safeValue.includes(",") ||
+    safeValue.includes('"') ||
+    safeValue.includes("\n") ||
+    safeValue.includes("\r")
+  ) {
+    return `"${safeValue.replace(/"/g, '""')}"`;
   }
-  return value;
+  return safeValue;
 }
 
 /**

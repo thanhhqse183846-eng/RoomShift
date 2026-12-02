@@ -23,6 +23,7 @@ import {
   commitCsvImport,
   createMaintenanceWindow,
   createUser,
+  escapeCsvCell,
   exportAnalyticsCsv,
   getAnalyticsSummary,
   getSystemSettings,
@@ -1219,6 +1220,33 @@ describe("US-28 Analytics & CSV Export and US-29 Audit Logs & Outbox Monitor/Ret
     const pendingRow = lines.find((l) => l.startsWith(`${req2.id},`));
     expect(pendingRow).toBeDefined();
     expect(pendingRow).toContain(",SE1802,PENDING,A1.102,,");
+  });
+
+  it("US-28: escapeCsvCell and exportAnalyticsCsv apply RFC-4180 quoting and neutralize formula injection", () => {
+    expect(escapeCsvCell('A1, "Lab"')).toBe('"A1, ""Lab"""');
+    expect(escapeCsvCell("=CMD('calc')")).toBe("'=CMD('calc')");
+    expect(escapeCsvCell("+1+1")).toBe("'+1+1");
+    expect(escapeCsvCell("-1+1")).toBe("'-1+1");
+    expect(escapeCsvCell("@SUM(A1:A2)")).toBe("'@SUM(A1:A2)");
+    expect(escapeCsvCell(" =1+1")).toBe("' =1+1");
+    expect(escapeCsvCell("\tA1")).toBe("'\tA1");
+    expect(escapeCsvCell("\r=1+1")).toBe("\"'\r=1+1\"");
+    expect(escapeCsvCell('=1+1,"x"')).toBe("\"'=1+1,\"\"x\"\"\"");
+
+    const db = setupSeededDb();
+    db.prepare("UPDATE classes SET code = ? WHERE id = ?").run('=SUM(A1),"B1"', "cls-1");
+    db.prepare("UPDATE rooms SET code = ? WHERE id = ?").run("+HACK", "r-101");
+    createChangeRequest(db, "u-lec-1", {
+      sessionId: "ses-1",
+      reason: "Kiểm tra CSV an toàn",
+      studentCount: 30,
+      requiredFeatures: ["PROJECTOR"],
+    });
+
+    const csv = exportAnalyticsCsv(db);
+    const lines = csv.slice(1).trim().split(/\r?\n/);
+    expect(lines[1]).toContain("\"'=SUM(A1),\"\"B1\"\"\"");
+    expect(lines[1]).toContain(",'+HACK,");
   });
 
   it("US-28: /api/admin/analytics allows ADMIN and COORDINATOR, supports ?format=csv, and rejects LECTURER/STUDENT with 403", async () => {
