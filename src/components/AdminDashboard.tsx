@@ -22,6 +22,8 @@ import {
 import type { Role } from "@/lib/schemas";
 import type { CsvEntityType } from "@/lib/admin-schemas";
 import { FEATURE_OPTIONS, formatDate, formatTimeRange } from "@/lib/format";
+import { AppShell } from "./AppShell";
+import type { AuthUser } from "./LoginView";
 
 export type AdminTabKey = "infrastructure" | "academics" | "users" | "analytics";
 
@@ -342,7 +344,13 @@ async function sendAdminRequest<T>(
   return data as T;
 }
 
-export function AdminDashboard() {
+export function AdminDashboard({
+  user,
+  onLogout,
+}: {
+  user?: AuthUser;
+  onLogout?: () => void;
+} = {}) {
   const [activeTab, setActiveTab] = useState<AdminTabKey>("infrastructure");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -720,7 +728,7 @@ export function AdminDashboard() {
     });
   }
 
-  return (
+  const content = (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -1983,4 +1991,24 @@ export function AdminDashboard() {
       )}
     </div>
   );
+
+  if (user && onLogout) {
+    return (
+      <AppShell
+        user={user}
+        navItems={ADMIN_TABS.map(({ key, label, Icon }) => ({ id: key, label, icon: Icon }))}
+        activeNav={activeTab}
+        onSelectNav={(id) => setActiveTab(id as AdminTabKey)}
+        pageTitle="Bảng điều khiển Quản trị viên"
+        pageSubtitle="Quản lý cơ sở vật chất, học vụ, tài khoản, cấu hình và giám sát hệ thống"
+        onRefresh={() => void loadData()}
+        refreshing={loading || busy}
+        onLogout={onLogout}
+      >
+        {content}
+      </AppShell>
+    );
+  }
+
+  return content;
 }

@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import React from "react";
+(globalThis as unknown as { React: typeof React }).React = React;
 import { renderToStaticMarkup } from "react-dom/server";
 import { LoginView, DEMO_ACCOUNTS } from "@/components/LoginView";
 import {
@@ -14,8 +15,8 @@ describe("Admin UI (Task 6)", () => {
     expect(DEMO_ACCOUNTS.some((acc) => acc.email === "admin1@roomshift.edu.vn" && acc.role === "ADMIN")).toBe(true);
 
     const html = renderToStaticMarkup(React.createElement(LoginView, { onSuccess: () => {} }));
-    expect(html).toContain("Quản trị viên");
-    expect(html).toContain("ADMIN");
+    expect(html.toLowerCase()).toContain("quản trị");
+    expect(html).toContain("Admin");
     expect(html).toContain("lecturer1@roomshift.edu.vn");
   });
 

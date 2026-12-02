@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { hashPassword } from "../db";
+import { getFeatureLabel } from "../format";
 import type { Role } from "../schemas";
 
 export class DomainError extends Error {
@@ -20,6 +21,25 @@ function uid(prefix: string): string {
 
 function nowIso(): string {
   return new Date().toISOString();
+}
+
+function getAllCoordinatorIds(db: DatabaseSync): string[] {
+  const rows = db.prepare("SELECT id FROM users WHERE role = 'COORDINATOR'").all() as Array<{ id: string }>;
+  return rows.map((r) => r.id);
+}
+
+function insertUserNotifications(
+  db: DatabaseSync,
+  userIds: string[],
+  payload: { requestId: string | null; eventType: string; title: string; message: string; createdAt: string }
+): void {
+  const stmt = db.prepare(
+    `INSERT INTO user_notifications (id, user_id, request_id, event_type, title, message, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  );
+  for (const userId of userIds) {
+    stmt.run(uid("untf"), userId, payload.requestId, payload.eventType, payload.title, payload.message, payload.createdAt);
+  }
 }
 
 export function authenticateUser(
@@ -68,8 +88,25 @@ export function createChangeRequest(
   input: { sessionId: string; reason: string; studentCount: number; requiredFeatures: string[] }
 ) {
   const session = db
-    .prepare("SELECT id, lecturer_id FROM sessions WHERE id = ?")
-    .get(input.sessionId) as { id: string; lecturer_id: string } | undefined;
+    .prepare(
+      `SELECT s.id, s.lecturer_id, s.start_time, s.end_time, c.code as class_code, r.code as room_code, u.name as lecturer_name
+       FROM sessions s
+       JOIN classes c ON c.id = s.class_id
+       JOIN rooms r ON r.id = s.room_id
+       JOIN users u ON u.id = s.lecturer_id
+       WHERE s.id = ?`
+    )
+    .get(input.sessionId) as
+    | {
+        id: string;
+        lecturer_id: string;
+        start_time: string;
+        end_time: string;
+        class_code: string;
+        room_code: string;
+        lecturer_name: string;
+      }
+    | undefined;
 
   if (!session) {
     throw new DomainError(404, "Không tìm thấy buổi học", "SESSION_NOT_FOUND");
@@ -114,6 +151,16 @@ export function createChangeRequest(
     db.prepare(
       "INSERT INTO request_events (id, request_id, actor_id, action, comment, created_at) VALUES (?, ?, ?, 'SUBMITTED', ?, ?)"
     ).run(uid("evt"), reqId, lecturerId, input.reason, ts);
+
+    // US-19: Notify all coordinators when a new room-change request is submitted
+    const coordIds = getAllCoordinatorIds(db);
+    insertUserNotifications(db, coordIds, {
+      requestId: reqId,
+      eventType: "REQUEST_SUBMITTED",
+      title: `[${session.class_code}] Yêu cầu đổi phòng mới`,
+      message: `${session.lecturer_name} gửi yêu cầu đổi phòng ${session.room_code} ngày ${session.start_time.slice(0, 10)} (${session.start_time.slice(11, 16)}–${session.end_time.slice(11, 16)}).`,
+      createdAt: ts,
+    });
 
     db.exec("COMMIT");
   } catch (err) {
@@ -212,21 +259,26 @@ export function getRequestDetail(
     )
     .all(requestId);
 
-  const roomChange = db
+  const roomChanges = db
     .prepare(
-      `SELECT rc.*, old_r.code as old_room_code, new_r.code as new_room_code
+      `SELECT rc.*, old_r.code as old_room_code, new_r.code as new_room_code, u.name as approved_by_name
        FROM room_changes rc
        JOIN rooms old_r ON old_r.id = rc.old_room_id
        JOIN rooms new_r ON new_r.id = rc.new_room_id
-       WHERE rc.request_id = ?`
+       JOIN users u ON u.id = rc.approved_by
+       WHERE rc.request_id = ?
+       ORDER BY rc.applied_at ASC, rc.rowid ASC`
     )
-    .get(requestId);
+    .all(requestId);
+
+  const roomChange = roomChanges.length > 0 ? roomChanges[roomChanges.length - 1] : null;
 
   return {
     ...row,
     requiredFeatures: JSON.parse(String(row.required_features_json ?? "[]")) as string[],
     events,
-    roomChange: roomChange ?? null,
+    roomChange,
+    roomChanges,
   };
 }
 
@@ -237,8 +289,17 @@ export function resubmitChangeRequest(
   input: { reason: string; studentCount: number; requiredFeatures: string[] }
 ) {
   const existing = db
-    .prepare("SELECT id, requester_id, status FROM change_requests WHERE id = ?")
-    .get(requestId) as { id: string; requester_id: string; status: string } | undefined;
+    .prepare(
+      `SELECT cr.id, cr.requester_id, cr.status, c.code as class_code, u.name as lecturer_name
+       FROM change_requests cr
+       JOIN sessions s ON s.id = cr.session_id
+       JOIN classes c ON c.id = s.class_id
+       JOIN users u ON u.id = cr.requester_id
+       WHERE cr.id = ?`
+    )
+    .get(requestId) as
+    | { id: string; requester_id: string; status: string; class_code: string; lecturer_name: string }
+    | undefined;
 
   if (!existing) {
     throw new DomainError(404, "Không tìm thấy yêu cầu", "REQUEST_NOT_FOUND");
@@ -265,6 +326,16 @@ export function resubmitChangeRequest(
     db.prepare(
       "INSERT INTO request_events (id, request_id, actor_id, action, comment, created_at) VALUES (?, ?, ?, 'RESUBMITTED', ?, ?)"
     ).run(uid("evt"), requestId, lecturerId, input.reason, ts);
+
+    // US-19: Notify all coordinators when a lecturer resubmits a request
+    const coordIds = getAllCoordinatorIds(db);
+    insertUserNotifications(db, coordIds, {
+      requestId,
+      eventType: "REQUEST_RESUBMITTED",
+      title: `[${existing.class_code}] Giảng viên đã bổ sung & gửi lại`,
+      message: `${existing.lecturer_name} đã cập nhật thông tin và gửi lại yêu cầu đổi phòng cho lớp ${existing.class_code}.`,
+      createdAt: ts,
+    });
 
     db.exec("COMMIT");
   } catch (err) {
@@ -352,6 +423,7 @@ export function findEligibleRooms(db: DatabaseSync, requestId: string) {
        WHERE r.campus_id = ?
          AND r.id != ?
          AND r.is_active = 1
+         AND cp.is_active = 1
          AND r.capacity >= ?
          AND NOT EXISTS (
            SELECT 1 FROM sessions s2
@@ -366,6 +438,13 @@ export function findEligibleRooms(db: DatabaseSync, requestId: string) {
              AND julianday(rm.start_time) < julianday(?)
              AND julianday(rm.end_time) > julianday(?)
          )
+         AND NOT EXISTS (
+           SELECT 1 FROM room_maintenances m
+           WHERE m.room_id = r.id
+             AND m.is_active = 1
+             AND julianday(m.start_time) < julianday(?)
+             AND julianday(m.end_time) > julianday(?)
+         )
        ORDER BY r.capacity ASC, r.code ASC`
     )
     .all(
@@ -373,6 +452,8 @@ export function findEligibleRooms(db: DatabaseSync, requestId: string) {
       reqRow.current_room_id,
       reqRow.student_count,
       reqRow.session_id,
+      reqRow.end_time,
+      reqRow.start_time,
       reqRow.end_time,
       reqRow.start_time,
       reqRow.end_time,
@@ -395,7 +476,8 @@ export function approveChangeRequest(
   db: DatabaseSync,
   coordinatorId: string,
   requestId: string,
-  targetRoomId: string
+  targetRoomId: string,
+  options?: { referenceNowIso?: string }
 ) {
   let createdRoomChangeId: string | null = null;
   let idempotentReturn = false;
@@ -404,7 +486,7 @@ export function approveChangeRequest(
   try {
     const reqRow = db
       .prepare(
-        `SELECT cr.id, cr.status, cr.student_count, cr.required_features_json,
+        `SELECT cr.id, cr.requester_id, cr.status, cr.student_count, cr.required_features_json,
                 s.id as session_id, s.class_id, s.room_id as current_room_id, s.start_time, s.end_time,
                 r.campus_id as current_campus_id, r.code as old_room_code,
                 c.code as class_code
@@ -417,6 +499,7 @@ export function approveChangeRequest(
       .get(requestId) as
       | {
           id: string;
+          requester_id: string;
           status: string;
           student_count: number;
           required_features_json: string;
@@ -438,7 +521,9 @@ export function approveChangeRequest(
     // Idempotency check: if already APPROVED for the same target room, return cleanly without duplicate RoomChange
     if (reqRow.status === "APPROVED") {
       const existingRc = db
-        .prepare("SELECT id, new_room_id FROM room_changes WHERE request_id = ?")
+        .prepare(
+          "SELECT id, new_room_id FROM room_changes WHERE request_id = ? ORDER BY applied_at DESC, rowid DESC LIMIT 1"
+        )
         .get(requestId) as { id: string; new_room_id: string } | undefined;
 
       if (existingRc && existingRc.new_room_id === targetRoomId) {
@@ -450,8 +535,22 @@ export function approveChangeRequest(
     }
 
     if (!idempotentReturn) {
+      if (reqRow.status === "EXPIRED") {
+        throw new DomainError(409, "Yêu cầu đã hết hạn (EXPIRED), không thể duyệt", "REQUEST_EXPIRED");
+      }
       if (reqRow.status !== "PENDING") {
         throw new DomainError(409, "Chỉ được duyệt yêu cầu ở trạng thái PENDING", "INVALID_STATUS");
+      }
+      if (options?.referenceNowIso) {
+        const refMs = Date.parse(options.referenceNowIso);
+        const startMs = Date.parse(reqRow.start_time);
+        if (!Number.isNaN(refMs) && !Number.isNaN(startMs) && startMs <= refMs) {
+          throw new DomainError(
+            409,
+            "Buổi học đã bắt đầu hoặc đã qua, không thể duyệt đổi phòng",
+            "SESSION_ALREADY_STARTED"
+          );
+        }
       }
 
       const targetRoom = db
@@ -524,6 +623,26 @@ export function approveChangeRequest(
         );
       }
 
+      // US-23: Re-check maintenance conflict at confirmation time
+      const maintConflict = db
+        .prepare(
+          `SELECT id, reason FROM room_maintenances
+           WHERE room_id = ?
+             AND is_active = 1
+             AND julianday(start_time) < julianday(?)
+             AND julianday(end_time) > julianday(?)
+           LIMIT 1`
+        )
+        .get(targetRoomId, reqRow.end_time, reqRow.start_time) as { id: string; reason: string } | undefined;
+
+      if (maintConflict) {
+        throw new DomainError(
+          409,
+          `Phòng đích đang có lịch bảo trì trong khung giờ này (${maintConflict.reason}). Vui lòng chọn phòng khác.`,
+          "ROOM_UNDER_MAINTENANCE"
+        );
+      }
+
       const ts = nowIso();
       const rcId = uid("rc");
       createdRoomChangeId = rcId;
@@ -567,6 +686,15 @@ export function approveChangeRequest(
         "INSERT INTO outbox (id, room_change_id, status, attempts, created_at) VALUES (?, ?, 'PENDING', 0, ?)"
       ).run(uid("obx"), rcId, ts);
 
+      // US-19: Notify lecturer that request was approved
+      insertUserNotifications(db, [reqRow.requester_id], {
+        requestId,
+        eventType: "REQUEST_APPROVED",
+        title: `[${reqRow.class_code}] Yêu cầu đổi phòng đã được duyệt`,
+        message: `Buổi học lớp ${reqRow.class_code} ngày ${reqRow.start_time.slice(0, 10)} (${reqRow.start_time.slice(11, 16)}–${reqRow.end_time.slice(11, 16)}) đã được duyệt đổi từ ${reqRow.old_room_code} sang ${targetRoom.code}.`,
+        createdAt: ts,
+      });
+
       db.exec("COMMIT");
     }
   } catch (err) {
@@ -593,8 +721,14 @@ export function requestRevision(
   comment: string
 ) {
   const existing = db
-    .prepare("SELECT id, status FROM change_requests WHERE id = ?")
-    .get(requestId) as { id: string; status: string } | undefined;
+    .prepare(
+      `SELECT cr.id, cr.requester_id, cr.status, c.code as class_code
+       FROM change_requests cr
+       JOIN sessions s ON s.id = cr.session_id
+       JOIN classes c ON c.id = s.class_id
+       WHERE cr.id = ?`
+    )
+    .get(requestId) as { id: string; requester_id: string; status: string; class_code: string } | undefined;
 
   if (!existing) {
     throw new DomainError(404, "Không tìm thấy yêu cầu", "REQUEST_NOT_FOUND");
@@ -613,6 +747,77 @@ export function requestRevision(
     db.prepare(
       "INSERT INTO request_events (id, request_id, actor_id, action, comment, created_at) VALUES (?, ?, ?, 'REQUESTED_REVISION', ?, ?)"
     ).run(uid("evt"), requestId, coordinatorId, comment, ts);
+
+    // US-19: Notify lecturer that request needs revision
+    insertUserNotifications(db, [existing.requester_id], {
+      requestId,
+      eventType: "REQUEST_NEEDS_REVISION",
+      title: `[${existing.class_code}] Yêu cầu đổi phòng cần bổ sung`,
+      message: `Điều phối viên yêu cầu bổ sung thông tin cho lớp ${existing.class_code}: ${comment}`,
+      createdAt: ts,
+    });
+
+    db.exec("COMMIT");
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+
+  return getRequestDetail(db, requestId, { id: coordinatorId, role: "COORDINATOR" });
+}
+
+export function rejectChangeRequest(
+  db: DatabaseSync,
+  coordinatorId: string,
+  requestId: string,
+  reason: string
+) {
+  // US-15: Enforce system configuration switch before rejecting
+  const settings = getSystemSettings(db);
+  if (!settings.allowReject) {
+    throw new DomainError(
+      403,
+      "Chức năng từ chối yêu cầu hiện đang tắt theo cấu hình hệ thống",
+      "REJECT_DISABLED"
+    );
+  }
+
+  const existing = db
+    .prepare(
+      `SELECT cr.id, cr.requester_id, cr.status, c.code as class_code
+       FROM change_requests cr
+       JOIN sessions s ON s.id = cr.session_id
+       JOIN classes c ON c.id = s.class_id
+       WHERE cr.id = ?`
+    )
+    .get(requestId) as { id: string; requester_id: string; status: string; class_code: string } | undefined;
+
+  if (!existing) {
+    throw new DomainError(404, "Không tìm thấy yêu cầu", "REQUEST_NOT_FOUND");
+  }
+  if (existing.status !== "PENDING") {
+    throw new DomainError(409, "Chỉ được từ chối yêu cầu ở trạng thái PENDING", "INVALID_STATUS");
+  }
+
+  const ts = nowIso();
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    db.prepare(
+      "UPDATE change_requests SET status = 'REJECTED', updated_at = ?, version = version + 1 WHERE id = ?"
+    ).run(ts, requestId);
+
+    db.prepare(
+      "INSERT INTO request_events (id, request_id, actor_id, action, comment, created_at) VALUES (?, ?, ?, 'REJECTED', ?, ?)"
+    ).run(uid("evt"), requestId, coordinatorId, reason, ts);
+
+    // US-19: Notify lecturer that request was rejected
+    insertUserNotifications(db, [existing.requester_id], {
+      requestId,
+      eventType: "REQUEST_REJECTED",
+      title: `[${existing.class_code}] Yêu cầu đổi phòng bị từ chối`,
+      message: `Yêu cầu đổi phòng lớp ${existing.class_code} bị từ chối. Lý do: ${reason}`,
+      createdAt: ts,
+    });
 
     db.exec("COMMIT");
   } catch (err) {
@@ -781,7 +986,15 @@ export function getStudentSessionDetail(db: DatabaseSync, studentId: string, ses
   return {
     ...session,
     changes,
+    changeCount: changes.length,
     mapAsset: mapAsset ?? null,
+    fallbackDetails: {
+      campusName: String(session.campus_name),
+      campusAddress: String(session.campus_address),
+      building: String(session.building),
+      floor: String(session.floor),
+      roomCode: String(session.current_room_code),
+    },
     fallbackLocation: `${String(session.campus_name)} (${String(session.campus_address)}) — ${String(session.building)}, ${String(session.floor)}, Phòng ${String(session.current_room_code)}`,
   };
 }
@@ -816,4 +1029,783 @@ export function markNotificationRead(db: DatabaseSync, studentId: string, notifi
   const readAt = notif.read_at ?? nowIso();
   db.prepare("UPDATE notifications SET read_at = ? WHERE id = ?").run(readAt, notificationId);
   return { id: notificationId, read_at: readAt };
+}
+
+// ============================================================================
+// US-19: Role Notifications (Lecturer & Coordinator)
+// ============================================================================
+
+export function getUserNotifications(db: DatabaseSync, userId: string) {
+  return db
+    .prepare(
+      `SELECT id, user_id, request_id, event_type, title, message, created_at, read_at
+       FROM user_notifications
+       WHERE user_id = ?
+       ORDER BY created_at DESC`
+    )
+    .all(userId);
+}
+
+export function markUserNotificationRead(db: DatabaseSync, userId: string, notificationId: string) {
+  const notif = db
+    .prepare("SELECT id, user_id, read_at FROM user_notifications WHERE id = ?")
+    .get(notificationId) as { id: string; user_id: string; read_at: string | null } | undefined;
+
+  if (!notif) {
+    throw new DomainError(404, "Không tìm thấy thông báo", "NOT_FOUND");
+  }
+  if (notif.user_id !== userId) {
+    throw new DomainError(403, "Không có quyền thao tác thông báo của người khác", "FORBIDDEN");
+  }
+
+  const readAt = notif.read_at ?? nowIso();
+  db.prepare("UPDATE user_notifications SET read_at = ? WHERE id = ?").run(readAt, notificationId);
+  return { id: notificationId, read_at: readAt };
+}
+
+// ============================================================================
+// US-22: Admin Management of Campuses, Buildings, Floors, Rooms & Features
+// ============================================================================
+
+export function listAdminCampuses(db: DatabaseSync) {
+  return db
+    .prepare(
+      `SELECT cp.*,
+              (SELECT COUNT(*) FROM rooms r WHERE r.campus_id = cp.id AND r.is_active = 1) as active_room_count,
+              (SELECT COUNT(*) FROM rooms r WHERE r.campus_id = cp.id) as total_room_count
+       FROM campuses cp
+       ORDER BY cp.is_active DESC, cp.name ASC`
+    )
+    .all();
+}
+
+export function createCampus(db: DatabaseSync, input: { name: string; address: string }) {
+  const id = uid("cmp");
+  db.prepare("INSERT INTO campuses (id, name, address, is_active) VALUES (?, ?, ?, 1)").run(
+    id,
+    input.name,
+    input.address
+  );
+  return db.prepare("SELECT * FROM campuses WHERE id = ?").get(id);
+}
+
+export function updateCampus(db: DatabaseSync, campusId: string, input: { name: string; address: string }) {
+  const existing = db.prepare("SELECT id FROM campuses WHERE id = ?").get(campusId);
+  if (!existing) {
+    throw new DomainError(404, "Không tìm thấy cơ sở", "CAMPUS_NOT_FOUND");
+  }
+  db.prepare("UPDATE campuses SET name = ?, address = ? WHERE id = ?").run(
+    input.name,
+    input.address,
+    campusId
+  );
+  return db.prepare("SELECT * FROM campuses WHERE id = ?").get(campusId);
+}
+
+export function setCampusActive(
+  db: DatabaseSync,
+  campusId: string,
+  isActive: boolean,
+  referenceNowIso?: string
+) {
+  const campus = db.prepare("SELECT id, name, is_active FROM campuses WHERE id = ?").get(campusId) as
+    | { id: string; name: string; is_active: number }
+    | undefined;
+  if (!campus) {
+    throw new DomainError(404, "Không tìm thấy cơ sở", "CAMPUS_NOT_FOUND");
+  }
+
+  if (!isActive) {
+    const now = referenceNowIso ?? nowIso();
+    const futureSession = db
+      .prepare(
+        `SELECT COUNT(*) as cnt
+         FROM sessions s
+         JOIN rooms r ON r.id = s.room_id
+         WHERE r.campus_id = ? AND s.end_time > ?`
+      )
+      .get(campusId, now) as { cnt: number };
+
+    if (futureSession.cnt > 0) {
+      throw new DomainError(
+        409,
+        `Không thể vô hiệu hóa cơ sở "${campus.name}" vì còn ${futureSession.cnt} buổi học sắp diễn ra thuộc cơ sở này.`,
+        "CAMPUS_HAS_FUTURE_SESSIONS"
+      );
+    }
+
+    const futureChange = db
+      .prepare(
+        `SELECT COUNT(*) as cnt
+         FROM room_changes rc
+         JOIN rooms r ON r.id = rc.new_room_id
+         WHERE r.campus_id = ? AND rc.end_time > ?`
+      )
+      .get(campusId, now) as { cnt: number };
+
+    if (futureChange.cnt > 0) {
+      throw new DomainError(
+        409,
+        `Không thể vô hiệu hóa cơ sở "${campus.name}" vì còn ${futureChange.cnt} lịch đổi phòng đã duyệt trong tương lai.`,
+        "CAMPUS_HAS_FUTURE_ROOM_CHANGES"
+      );
+    }
+  }
+
+  db.prepare("UPDATE campuses SET is_active = ? WHERE id = ?").run(isActive ? 1 : 0, campusId);
+  return db.prepare("SELECT * FROM campuses WHERE id = ?").get(campusId);
+}
+
+export function listAdminRooms(db: DatabaseSync, filters?: { campusId?: string; includeInactive?: boolean }) {
+  const conditions: string[] = [];
+  const params: string[] = [];
+
+  if (filters?.campusId) {
+    conditions.push("r.campus_id = ?");
+    params.push(filters.campusId);
+  }
+  if (filters?.includeInactive === false) {
+    conditions.push("r.is_active = 1");
+  }
+
+  const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+
+  const rooms = db
+    .prepare(
+      `SELECT r.*, cp.name as campus_name, cp.is_active as campus_is_active
+       FROM rooms r
+       JOIN campuses cp ON cp.id = r.campus_id
+       ${where}
+       ORDER BY r.is_active DESC, cp.name ASC, r.building ASC, r.floor ASC, r.code ASC`
+    )
+    .all(...params) as Array<{
+    id: string;
+    code: string;
+    campus_id: string;
+    campus_name: string;
+    campus_is_active: number;
+    building: string;
+    floor: string;
+    capacity: number;
+    is_active: number;
+  }>;
+
+  const getFeatures = db.prepare("SELECT feature_code, feature_label FROM room_features WHERE room_id = ?");
+  return rooms.map((room) => ({
+    ...room,
+    features: getFeatures.all(room.id) as Array<{ feature_code: string; feature_label: string }>,
+  }));
+}
+
+export function createRoom(
+  db: DatabaseSync,
+  input: {
+    code: string;
+    campusId: string;
+    building: string;
+    floor: string;
+    capacity: number;
+    features: string[];
+  }
+) {
+  const campus = db.prepare("SELECT id, is_active FROM campuses WHERE id = ?").get(input.campusId) as
+    | { id: string; is_active: number }
+    | undefined;
+  if (!campus) {
+    throw new DomainError(404, "Cơ sở không tồn tại", "CAMPUS_NOT_FOUND");
+  }
+  if (campus.is_active !== 1) {
+    throw new DomainError(409, "Không thể thêm phòng vào cơ sở đã ngừng hoạt động", "CAMPUS_INACTIVE");
+  }
+
+  const dup = db
+    .prepare("SELECT id FROM rooms WHERE campus_id = ? AND lower(code) = lower(?)")
+    .get(input.campusId, input.code);
+  if (dup) {
+    throw new DomainError(409, `Mã phòng "${input.code}" đã tồn tại trong cơ sở này`, "DUPLICATE_ROOM_CODE");
+  }
+
+  const roomId = uid("rm");
+  const uniqueFeatures = [...new Set(input.features)];
+
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    db.prepare(
+      "INSERT INTO rooms (id, code, campus_id, building, floor, capacity, is_active) VALUES (?, ?, ?, ?, ?, ?, 1)"
+    ).run(roomId, input.code, input.campusId, input.building, input.floor, input.capacity);
+
+    const insertFeat = db.prepare(
+      "INSERT INTO room_features (id, room_id, feature_code, feature_label) VALUES (?, ?, ?, ?)"
+    );
+    for (const code of uniqueFeatures) {
+      insertFeat.run(uid("rf"), roomId, code, getFeatureLabel(code));
+    }
+    db.exec("COMMIT");
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+
+  return listAdminRooms(db).find((r) => r.id === roomId)!;
+}
+
+export function updateRoom(
+  db: DatabaseSync,
+  roomId: string,
+  input: {
+    code: string;
+    campusId: string;
+    building: string;
+    floor: string;
+    capacity: number;
+    features: string[];
+  }
+) {
+  const existing = db.prepare("SELECT id FROM rooms WHERE id = ?").get(roomId);
+  if (!existing) {
+    throw new DomainError(404, "Không tìm thấy phòng học", "ROOM_NOT_FOUND");
+  }
+
+  const campus = db.prepare("SELECT id FROM campuses WHERE id = ?").get(input.campusId);
+  if (!campus) {
+    throw new DomainError(404, "Cơ sở không tồn tại", "CAMPUS_NOT_FOUND");
+  }
+
+  const dup = db
+    .prepare("SELECT id FROM rooms WHERE campus_id = ? AND lower(code) = lower(?) AND id != ?")
+    .get(input.campusId, input.code, roomId);
+  if (dup) {
+    throw new DomainError(409, `Mã phòng "${input.code}" đã tồn tại trong cơ sở này`, "DUPLICATE_ROOM_CODE");
+  }
+
+  const uniqueFeatures = [...new Set(input.features)];
+
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    db.prepare(
+      "UPDATE rooms SET code = ?, campus_id = ?, building = ?, floor = ?, capacity = ? WHERE id = ?"
+    ).run(input.code, input.campusId, input.building, input.floor, input.capacity, roomId);
+
+    db.prepare("DELETE FROM room_features WHERE room_id = ?").run(roomId);
+    const insertFeat = db.prepare(
+      "INSERT INTO room_features (id, room_id, feature_code, feature_label) VALUES (?, ?, ?, ?)"
+    );
+    for (const code of uniqueFeatures) {
+      insertFeat.run(uid("rf"), roomId, code, getFeatureLabel(code));
+    }
+    db.exec("COMMIT");
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+
+  return listAdminRooms(db).find((r) => r.id === roomId)!;
+}
+
+export function setRoomActive(
+  db: DatabaseSync,
+  roomId: string,
+  isActive: boolean,
+  referenceNowIso?: string
+) {
+  const room = db.prepare("SELECT id, code, is_active FROM rooms WHERE id = ?").get(roomId) as
+    | { id: string; code: string; is_active: number }
+    | undefined;
+  if (!room) {
+    throw new DomainError(404, "Không tìm thấy phòng học", "ROOM_NOT_FOUND");
+  }
+
+  if (!isActive) {
+    const now = referenceNowIso ?? nowIso();
+
+    const futureSessions = db
+      .prepare(
+        `SELECT s.id, c.code as class_code, s.start_time, s.end_time
+         FROM sessions s
+         JOIN classes c ON c.id = s.class_id
+         WHERE s.room_id = ? AND s.end_time > ?
+         ORDER BY s.start_time ASC`
+      )
+      .all(roomId, now) as Array<{ id: string; class_code: string; start_time: string; end_time: string }>;
+
+    if (futureSessions.length > 0) {
+      const sample = futureSessions
+        .slice(0, 3)
+        .map((s) => `${s.class_code} (${s.start_time.slice(0, 10)} ${s.start_time.slice(11, 16)}–${s.end_time.slice(11, 16)})`)
+        .join(", ");
+      throw new DomainError(
+        409,
+        `Không thể vô hiệu hóa phòng ${room.code} vì đang có ${futureSessions.length} buổi học tương lai (${sample}).`,
+        "ROOM_HAS_FUTURE_SESSIONS"
+      );
+    }
+
+    const futureChanges = db
+      .prepare(
+        `SELECT rc.id, c.code as class_code, rc.start_time, rc.end_time
+         FROM room_changes rc
+         JOIN sessions s ON s.id = rc.session_id
+         JOIN classes c ON c.id = s.class_id
+         WHERE rc.new_room_id = ? AND rc.end_time > ?
+         ORDER BY rc.start_time ASC`
+      )
+      .all(roomId, now) as Array<{ id: string; class_code: string; start_time: string; end_time: string }>;
+
+    if (futureChanges.length > 0) {
+      const sample = futureChanges
+        .slice(0, 3)
+        .map((rc) => `${rc.class_code} (${rc.start_time.slice(0, 10)} ${rc.start_time.slice(11, 16)}–${rc.end_time.slice(11, 16)})`)
+        .join(", ");
+      throw new DomainError(
+        409,
+        `Không thể vô hiệu hóa phòng ${room.code} vì có ${futureChanges.length} lịch đổi phòng đã duyệt trong tương lai (${sample}).`,
+        "ROOM_HAS_FUTURE_ROOM_CHANGES"
+      );
+    }
+  }
+
+  db.prepare("UPDATE rooms SET is_active = ? WHERE id = ?").run(isActive ? 1 : 0, roomId);
+  return listAdminRooms(db).find((r) => r.id === roomId)!;
+}
+
+// ============================================================================
+// US-23: Room Maintenance Schedule
+// ============================================================================
+
+export interface AffectedSession {
+  id: string;
+  class_code: string;
+  class_name: string;
+  lecturer_name: string;
+  start_time: string;
+  end_time: string;
+}
+
+export function listRoomMaintenances(db: DatabaseSync, roomId?: string) {
+  const where = roomId ? "WHERE m.is_active = 1 AND m.room_id = ?" : "WHERE m.is_active = 1";
+  const params = roomId ? [roomId] : [];
+  return db
+    .prepare(
+      `SELECT m.*, r.code as room_code, r.building, r.floor, cp.name as campus_name, u.name as created_by_name
+       FROM room_maintenances m
+       JOIN rooms r ON r.id = m.room_id
+       JOIN campuses cp ON cp.id = r.campus_id
+       JOIN users u ON u.id = m.created_by
+       ${where}
+       ORDER BY m.start_time ASC`
+    )
+    .all(...params);
+}
+
+export function createRoomMaintenance(
+  db: DatabaseSync,
+  adminId: string,
+  input: {
+    roomId: string;
+    startTime: string;
+    endTime: string;
+    reason: string;
+    confirmOverlap?: boolean;
+  }
+) {
+  const room = db.prepare("SELECT id, code, is_active FROM rooms WHERE id = ?").get(input.roomId) as
+    | { id: string; code: string; is_active: number }
+    | undefined;
+  if (!room) {
+    throw new DomainError(404, "Không tìm thấy phòng học", "ROOM_NOT_FOUND");
+  }
+
+  const startMs = Date.parse(input.startTime);
+  const endMs = Date.parse(input.endTime);
+  if (Number.isNaN(startMs) || Number.isNaN(endMs) || endMs <= startMs) {
+    throw new DomainError(400, "Thời gian kết thúc bảo trì phải sau thời gian bắt đầu", "INVALID_TIME_RANGE");
+  }
+
+  const affectedSessions = db
+    .prepare(
+      `SELECT s.id, c.code as class_code, c.name as class_name, u.name as lecturer_name, s.start_time, s.end_time
+       FROM sessions s
+       JOIN classes c ON c.id = s.class_id
+       JOIN users u ON u.id = s.lecturer_id
+       WHERE s.room_id = ?
+         AND s.start_time < ?
+         AND s.end_time > ?
+       ORDER BY s.start_time ASC`
+    )
+    .all(input.roomId, input.endTime, input.startTime) as unknown as AffectedSession[];
+
+  if (affectedSessions.length > 0 && !input.confirmOverlap) {
+    return {
+      created: false as const,
+      warning: true,
+      message: `Cảnh báo: Phòng ${room.code} có ${affectedSessions.length} buổi học trùng với khung giờ bảo trì. Vui lòng xem danh sách buổi bị ảnh hưởng và xác nhận nếu vẫn muốn lưu.`,
+      affectedSessions,
+      maintenance: null,
+    };
+  }
+
+  const id = uid("mnt");
+  const ts = nowIso();
+  db.prepare(
+    `INSERT INTO room_maintenances (id, room_id, start_time, end_time, reason, created_by, created_at, is_active)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 1)`
+  ).run(id, input.roomId, input.startTime, input.endTime, input.reason, adminId, ts);
+
+  const maintenance = db
+    .prepare(
+      `SELECT m.*, r.code as room_code, r.building, r.floor, cp.name as campus_name, u.name as created_by_name
+       FROM room_maintenances m
+       JOIN rooms r ON r.id = m.room_id
+       JOIN campuses cp ON cp.id = r.campus_id
+       JOIN users u ON u.id = m.created_by
+       WHERE m.id = ?`
+    )
+    .get(id);
+
+  return {
+    created: true as const,
+    warning: affectedSessions.length > 0,
+    message:
+      affectedSessions.length > 0
+        ? `Đã lưu lịch bảo trì phòng ${room.code} (có ${affectedSessions.length} buổi học bị ảnh hưởng cần điều phối).`
+        : `Đã tạo lịch bảo trì phòng ${room.code}.`,
+    affectedSessions,
+    maintenance,
+  };
+}
+
+export function cancelRoomMaintenance(db: DatabaseSync, maintenanceId: string) {
+  const existing = db
+    .prepare("SELECT id, is_active FROM room_maintenances WHERE id = ?")
+    .get(maintenanceId) as { id: string; is_active: number } | undefined;
+  if (!existing) {
+    throw new DomainError(404, "Không tìm thấy lịch bảo trì", "MAINTENANCE_NOT_FOUND");
+  }
+  db.prepare("UPDATE room_maintenances SET is_active = 0 WHERE id = ?").run(maintenanceId);
+  return { id: maintenanceId, is_active: 0 };
+}
+
+// ============================================================================
+// US-15: System Settings (Reject Policy Switch)
+// ============================================================================
+
+export function getSystemSettings(db: DatabaseSync): { allowReject: boolean } {
+  const row = db
+    .prepare("SELECT value FROM system_settings WHERE key = 'allow_reject'")
+    .get() as { value: string } | undefined;
+  return {
+    allowReject: row ? row.value === "true" : true,
+  };
+}
+
+export function updateSystemSettings(
+  db: DatabaseSync,
+  input: { allowReject: boolean }
+): { allowReject: boolean } {
+  const ts = nowIso();
+  db.prepare(
+    `INSERT INTO system_settings (key, value, updated_at)
+     VALUES ('allow_reject', ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+  ).run(input.allowReject ? "true" : "false", ts);
+  return getSystemSettings(db);
+}
+
+// ============================================================================
+// US-16: Auto-Expire Overdue Requests (EXPIRED)
+// ============================================================================
+
+export function expireOverdueRequests(
+  db: DatabaseSync,
+  referenceNowIso?: string
+): { expiredCount: number; expiredIds: string[] } {
+  const refIso = referenceNowIso ?? nowIso();
+  const refMs = Date.parse(refIso);
+  if (Number.isNaN(refMs)) {
+    throw new DomainError(400, "Mốc thời gian kiểm tra hết hạn không hợp lệ", "INVALID_REFERENCE_TIME");
+  }
+
+  const ts = nowIso();
+  const expiredIds: string[] = [];
+
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const openRows = db
+      .prepare(
+        `SELECT cr.id, cr.requester_id, cr.status,
+                s.start_time, s.end_time, c.code as class_code
+         FROM change_requests cr
+         JOIN sessions s ON s.id = cr.session_id
+         JOIN classes c ON c.id = s.class_id
+         WHERE cr.status IN ('PENDING', 'NEEDS_REVISION')`
+      )
+      .all() as Array<{
+      id: string;
+      requester_id: string;
+      status: string;
+      start_time: string;
+      end_time: string;
+      class_code: string;
+    }>;
+
+    for (const row of openRows) {
+      const startMs = Date.parse(row.start_time);
+      if (Number.isNaN(startMs) || startMs > refMs) continue;
+
+      const updated = db
+        .prepare(
+          `UPDATE change_requests
+           SET status = 'EXPIRED', updated_at = ?, version = version + 1
+           WHERE id = ? AND status IN ('PENDING', 'NEEDS_REVISION')`
+        )
+        .run(ts, row.id);
+
+      if (updated.changes === 0) continue;
+
+      expiredIds.push(row.id);
+
+      db.prepare(
+        "INSERT INTO request_events (id, request_id, actor_id, action, comment, created_at) VALUES (?, ?, ?, 'EXPIRED', ?, ?)"
+      ).run(
+        uid("evt"),
+        row.id,
+        row.requester_id,
+        `Hệ thống tự động chuyển hết hạn vì buổi học đã bắt đầu/đã qua (${row.start_time.slice(0, 16).replace("T", " ")})`,
+        ts
+      );
+
+      insertUserNotifications(db, [row.requester_id], {
+        requestId: row.id,
+        eventType: "REQUEST_EXPIRED",
+        title: `[${row.class_code}] Yêu cầu đổi phòng đã hết hạn`,
+        message: `Yêu cầu đổi phòng lớp ${row.class_code} ngày ${row.start_time.slice(0, 10)} (${row.start_time.slice(11, 16)}–${row.end_time.slice(11, 16)}) đã tự động chuyển sang trạng thái Hết hạn (EXPIRED) do buổi học đã qua.`,
+        createdAt: ts,
+      });
+    }
+
+    db.exec("COMMIT");
+  } catch (err) {
+    try {
+      db.exec("ROLLBACK");
+    } catch {
+      // Ignore if not in transaction
+    }
+    throw err;
+  }
+
+  return { expiredCount: expiredIds.length, expiredIds };
+}
+
+// ============================================================================
+// US-17: Reassign / Re-shift Approved Session to Another Room
+// ============================================================================
+
+export function reassignApprovedRequest(
+  db: DatabaseSync,
+  coordinatorId: string,
+  requestId: string,
+  input: { targetRoomId: string; reason?: string }
+) {
+  let createdRoomChangeId: string | null = null;
+
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const reqRow = db
+      .prepare(
+        `SELECT cr.id, cr.requester_id, cr.status, cr.student_count, cr.required_features_json,
+                s.id as session_id, s.class_id, s.room_id as current_room_id, s.start_time, s.end_time,
+                r.campus_id as current_campus_id, r.code as old_room_code,
+                c.code as class_code
+         FROM change_requests cr
+         JOIN sessions s ON s.id = cr.session_id
+         JOIN rooms r ON r.id = s.room_id
+         JOIN classes c ON c.id = s.class_id
+         WHERE cr.id = ?`
+      )
+      .get(requestId) as
+      | {
+          id: string;
+          requester_id: string;
+          status: string;
+          student_count: number;
+          required_features_json: string;
+          session_id: string;
+          class_id: string;
+          current_room_id: string;
+          start_time: string;
+          end_time: string;
+          current_campus_id: string;
+          old_room_code: string;
+          class_code: string;
+        }
+      | undefined;
+
+    if (!reqRow) {
+      throw new DomainError(404, "Không tìm thấy yêu cầu", "REQUEST_NOT_FOUND");
+    }
+    if (reqRow.status !== "APPROVED") {
+      throw new DomainError(
+        409,
+        "Chỉ được đổi lại phòng cho yêu cầu đã duyệt (APPROVED)",
+        "INVALID_STATUS"
+      );
+    }
+
+    const targetRoom = db
+      .prepare("SELECT id, code, campus_id, capacity, is_active FROM rooms WHERE id = ?")
+      .get(input.targetRoomId) as
+      | { id: string; code: string; campus_id: string; capacity: number; is_active: number }
+      | undefined;
+
+    if (!targetRoom || targetRoom.is_active !== 1) {
+      throw new DomainError(409, "Phòng đích không tồn tại hoặc đã ngừng hoạt động", "ROOM_INACTIVE");
+    }
+    if (targetRoom.id === reqRow.current_room_id) {
+      throw new DomainError(409, "Phòng mới phải khác phòng hiện hành", "SAME_ROOM");
+    }
+    if (targetRoom.campus_id !== reqRow.current_campus_id) {
+      throw new DomainError(409, "Phòng mới phải cùng cơ sở với buổi học", "DIFFERENT_CAMPUS");
+    }
+    if (targetRoom.capacity < reqRow.student_count) {
+      throw new DomainError(409, "Phòng mới không đủ sức chứa cho sĩ số lớp", "INSUFFICIENT_CAPACITY");
+    }
+
+    const requiredFeatures = JSON.parse(reqRow.required_features_json || "[]") as string[];
+    if (requiredFeatures.length > 0) {
+      const roomFeats = db
+        .prepare("SELECT feature_code FROM room_features WHERE room_id = ?")
+        .all(input.targetRoomId) as Array<{ feature_code: string }>;
+      const codeSet = new Set(roomFeats.map((f) => f.feature_code));
+      if (!requiredFeatures.every((f) => codeSet.has(f))) {
+        throw new DomainError(409, "Phòng mới không đáp ứng đủ thiết bị bắt buộc", "MISSING_FEATURES");
+      }
+    }
+
+    const conflict = db
+      .prepare(
+        `SELECT id FROM sessions
+         WHERE room_id = ?
+           AND id != ?
+           AND start_time < ?
+           AND end_time > ?
+         LIMIT 1`
+      )
+      .get(input.targetRoomId, reqRow.session_id, reqRow.end_time, reqRow.start_time) as
+      | { id: string }
+      | undefined;
+
+    if (conflict) {
+      throw new DomainError(
+        409,
+        "Phòng thay thế đang có buổi học khác trùng giờ. Vui lòng chọn phòng khác.",
+        "ROOM_CONFLICT"
+      );
+    }
+
+    const maintConflict = db
+      .prepare(
+        `SELECT id, reason FROM room_maintenances
+         WHERE room_id = ?
+           AND is_active = 1
+           AND start_time < ?
+           AND end_time > ?
+         LIMIT 1`
+      )
+      .get(input.targetRoomId, reqRow.end_time, reqRow.start_time) as
+      | { id: string; reason: string }
+      | undefined;
+
+    if (maintConflict) {
+      throw new DomainError(
+        409,
+        `Phòng thay thế đang có lịch bảo trì (${maintConflict.reason}). Vui lòng chọn phòng khác.`,
+        "ROOM_UNDER_MAINTENANCE"
+      );
+    }
+
+    const ts = nowIso();
+    const rcId = uid("rc");
+    createdRoomChangeId = rcId;
+
+    db.prepare("UPDATE sessions SET room_id = ?, version = version + 1 WHERE id = ?").run(
+      input.targetRoomId,
+      reqRow.session_id
+    );
+
+    db.prepare(
+      `INSERT INTO room_changes
+       (id, request_id, session_id, old_room_id, new_room_id, approved_by, applied_at, start_time, end_time)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      rcId,
+      requestId,
+      reqRow.session_id,
+      reqRow.current_room_id,
+      input.targetRoomId,
+      coordinatorId,
+      ts,
+      reqRow.start_time,
+      reqRow.end_time
+    );
+
+    db.prepare("UPDATE change_requests SET updated_at = ?, version = version + 1 WHERE id = ?").run(
+      ts,
+      requestId
+    );
+
+    const commentText = input.reason?.trim()
+      ? `Đổi lại từ ${reqRow.old_room_code} sang ${targetRoom.code} (${input.reason.trim()})`
+      : `Đổi lại sau duyệt từ ${reqRow.old_room_code} sang ${targetRoom.code}`;
+
+    db.prepare(
+      "INSERT INTO request_events (id, request_id, actor_id, action, comment, created_at) VALUES (?, ?, ?, 'REASSIGNED', ?, ?)"
+    ).run(uid("evt"), requestId, coordinatorId, commentText, ts);
+
+    db.prepare(
+      "INSERT INTO outbox (id, room_change_id, status, attempts, created_at) VALUES (?, ?, 'PENDING', 0, ?)"
+    ).run(uid("obx"), rcId, ts);
+
+    insertUserNotifications(db, [reqRow.requester_id], {
+      requestId,
+      eventType: "ROOM_REASSIGNED",
+      title: `[${reqRow.class_code}] Cập nhật đổi lại phòng học: ${reqRow.old_room_code} → ${targetRoom.code}`,
+      message: `Điều phối viên đã cập nhật lại phòng buổi học lớp ${reqRow.class_code} ngày ${reqRow.start_time.slice(0, 10)} (${reqRow.start_time.slice(11, 16)}–${reqRow.end_time.slice(11, 16)}) từ ${reqRow.old_room_code} sang ${targetRoom.code}.`,
+      createdAt: ts,
+    });
+
+    db.exec("COMMIT");
+  } catch (err) {
+    try {
+      db.exec("ROLLBACK");
+    } catch {
+      // Ignore
+    }
+    throw err;
+  }
+
+  if (createdRoomChangeId) {
+    processOutbox(db);
+  }
+
+  return getRequestDetail(db, requestId, { id: coordinatorId, role: "COORDINATOR" });
+}
+
+// ============================================================================
+// US-18 & US-19: Mark All Notifications Read (Caller-scoped)
+// ============================================================================
+
+export function markAllNotificationsRead(db: DatabaseSync, studentId: string) {
+  const ts = nowIso();
+  const result = db
+    .prepare("UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL")
+    .run(ts, studentId);
+  return { updatedCount: Number(result.changes), read_at: ts };
+}
+
+export function markAllUserNotificationsRead(db: DatabaseSync, userId: string) {
+  const ts = nowIso();
+  const result = db
+    .prepare("UPDATE user_notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL")
+    .run(ts, userId);
+  return { updatedCount: Number(result.changes), read_at: ts };
 }

@@ -1,8 +1,10 @@
 # Software Requirements Specification (SRS 3.0): RoomShift Smart Campus Platform
 
 **Version:** 3.0.0  
-**Date:** 2026-12-01  
-**Status:** draft (chờ Institutional Sign-off cho các Open Questions)
+**Date:** 2026-12-02
+**Status:** Institutional Policy Sign-off Completed (chuẩn bị triển khai / QA)
+
+**Backlog bổ sung (2026-12-02):** [Phân tích usecase_2](roomshift-usecase-2-analysis.md) và [29 user story chi tiết](roomshift-usecase-2-backlog.md). Phần bổ sung đang ở trạng thái **draft**; chính sách đã xác nhận tại mục 5 vẫn có hiệu lực khi có khác biệt.
 
 ---
 
@@ -106,8 +108,35 @@ sequenceDiagram
 
 ---
 
-## 5. Risks & Open Questions (Institutional Validation Required)
-1. **Cancellation Policy:** Giảng viên có được tự hủy yêu cầu khi đang `PENDING` không? *(Default: chỉ cho phép thu hồi khi `PENDING`/`NEEDS_REVISION`, không hủy sau `APPROVED`.)*
-2. **Rejection Policy:** Điều phối viên có được từ chối (`REJECTED`) thay vì chỉ `NEEDS_REVISION` không? *(Default: giữ 3 trạng thái MVP + hỗ trợ `REJECTED` qua feature flag/chính sách trường.)*
-3. **Room Ranking Weights:** Trọng số ưu tiên phòng dư sức chứa ít nhất (best-fit) vs cùng tòa nhà? *(Default: Mandatory eligibility tách biệt hoàn toàn với deterministic best-fit score.)*
-4. **Campus Scoping:** Điều phối viên phụ trách 1 cơ sở hay toàn trường? *(Default: toàn trường trong 3.0, hỗ trợ scope theo campus khi trường cấu hình.)*
+## 5. Risks & Resolved Institutional Policies (Signed-off 2026-12-02)
+1. **Cancellation Policy (Confirmed):** **Không cho giảng viên tự hủy** yêu cầu đổi phòng; giảng viên phải liên hệ Điều phối viên nếu cần hủy/điều chỉnh ngoài luồng bổ sung (`NEEDS_REVISION`).
+2. **Rejection Policy (Confirmed):** Giữ 3 trạng thái MVP (`PENDING`, `NEEDS_REVISION`, `APPROVED`) + hỗ trợ `REJECTED` theo cấu hình trường.
+3. **Room Ranking Weights (Confirmed):** Tách cứng điều kiện bắt buộc (sức chứa, thiết bị, không trong lịch bảo trì), sau đó xếp hạng tất định theo **Best-fit sức chứa** rồi mới đến **cùng tòa nhà**.
+4. **Campus Scoping (Confirmed):** Điều phối viên phụ trách **toàn trường** trong bản 3.0; bổ sung phân quyền theo Campus ở giai đoạn sau khi trường có nhiều cơ sở độc lập.
+
+---
+
+## 6. Bổ sung từ usecase_2 — Draft, chưa thay thế chính sách mục 5
+
+Nguồn mới gồm 7 epic, 29 story, 4 actor, 19 Must / 6 Should / 4 Could; tổng 156 SP theo từng story. Sprint 3 tính lại là 31 SP, khác tổng 33 ghi trong nguồn. SP và sprint là ước lượng đầu vào, chưa phải cam kết ngày giao hàng.
+
+| FR baseline | Story usecase_2 liên quan |
+|---|---|
+| FR-01: Xác thực và phân quyền | US-01, 02, 26 |
+| FR-02: Học vụ và dữ liệu phòng | US-02, 22, 23, 24 |
+| FR-03: Giảng viên | US-03, 05, 06, 07, 08 |
+| FR-04: Điều phối | US-09, 10, 11, 12, 13, 14, 15, 16, 17 |
+| FR-05: Sinh viên | US-04, 20, 21 |
+| FR-06: Thông báo | US-18, 19, 29 |
+| FR-07: Quản trị | US-22, 23, 24, 25, 26, 27, 29 |
+| FR-08: Báo cáo | US-28 |
+
+Các thay đổi quan trọng: claim/trả claim, rút/hết hạn yêu cầu, thông báo cho GV/điều phối viên, đọc tất cả thông báo, quản lý tài khoản/vai trò, cấu hình và nhập Excel. Đây là yêu cầu được phân tích, không phải xác nhận đã triển khai.
+
+- US-07 cho tự rút mâu thuẫn mục 5.1: giữ AC nguồn, đánh dấu chặn bởi chính sách; chưa đưa `CANCELLED` vào baseline.
+- `NEED_INFO` là tên trong nguồn, được đối chiếu với `NEEDS_REVISION`; chưa thay đổi enum/API đang có.
+- `EXPIRED` là trạng thái đề xuất của US-16; cần chốt điều kiện hết hạn và tranh chấp với thao tác duyệt.
+- Nguồn chỉ seed 3 vai trò, trong khi quản trị cần 4: đề xuất bổ sung dữ liệu Admin riêng cho nghiệm thu.
+- Hạn tối thiểu, SLA tra phòng, chính sách claim/bảo trì/import cần định nghĩa cụ thể trước nghiệm thu các story liên quan.
+
+Xem [phân tích, máy trạng thái, phụ thuộc và AC kiểm chứng](roomshift-usecase-2-analysis.md) và [backlog truy vết từng story](roomshift-usecase-2-backlog.md). Namespace `US-xx` ở phần này thuộc **usecase_2**, không đồng nhất với ID story trong SRS MVP trước đây.

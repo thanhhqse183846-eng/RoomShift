@@ -29,6 +29,10 @@ async function handleUpdateSettings(req: Request) {
   }
 }
 
+export async function PATCH(req: Request) {
+  return handleUpdateSettings(req);
+}
+
 export async function PUT(req: Request) {
   return handleUpdateSettings(req);
 }

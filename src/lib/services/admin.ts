@@ -1939,9 +1939,10 @@ export function updateSystemSettings(
 
     const ts = nowIso();
     const upsertStmt = db.prepare(
-      `INSERT INTO system_settings (key, value_json, updated_at, updated_by)
-       VALUES (?, ?, ?, ?)
+      `INSERT INTO system_settings (key, value, value_json, updated_at, updated_by)
+       VALUES (?, ?, ?, ?, ?)
        ON CONFLICT(key) DO UPDATE SET
+         value = excluded.value,
          value_json = excluded.value_json,
          updated_at = excluded.updated_at,
          updated_by = excluded.updated_by`
@@ -1953,8 +1954,17 @@ export function updateSystemSettings(
       ["rankingWeights", next.rankingWeights],
     ];
     for (const [key, value] of entries) {
-      upsertStmt.run(key, JSON.stringify(value), ts, adminId);
+      const serialized = JSON.stringify(value);
+      upsertStmt.run(key, serialized, serialized, ts, adminId);
     }
+    // Keep legacy snake_case key in sync for roomshift.ts reject policy
+    upsertStmt.run(
+      "allow_reject",
+      next.allowReject ? "true" : "false",
+      JSON.stringify(next.allowReject),
+      ts,
+      adminId
+    );
 
     recordAuditLog(db, adminId, "UPDATE_SYSTEM_SETTINGS", "system_settings", "global", {
       allowReject: next.allowReject,

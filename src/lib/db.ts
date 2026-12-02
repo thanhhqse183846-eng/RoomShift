@@ -84,7 +84,8 @@ export function initSchema(db: DatabaseSync): void {
     CREATE TABLE IF NOT EXISTS campuses (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
-      address TEXT NOT NULL
+      address TEXT NOT NULL,
+      is_active INTEGER NOT NULL DEFAULT 1
     );
 
     CREATE TABLE IF NOT EXISTS rooms (
@@ -135,7 +136,7 @@ export function initSchema(db: DatabaseSync): void {
       reason TEXT NOT NULL,
       student_count INTEGER NOT NULL CHECK (student_count > 0),
       required_features_json TEXT NOT NULL DEFAULT '[]',
-      status TEXT NOT NULL CHECK (status IN ('PENDING', 'NEEDS_REVISION', 'APPROVED')),
+      status TEXT NOT NULL CHECK (status IN ('PENDING', 'NEEDS_REVISION', 'APPROVED', 'REJECTED', 'EXPIRED')),
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       version INTEGER NOT NULL DEFAULT 1
@@ -152,7 +153,7 @@ export function initSchema(db: DatabaseSync): void {
 
     CREATE TABLE IF NOT EXISTS room_changes (
       id TEXT PRIMARY KEY,
-      request_id TEXT NOT NULL UNIQUE REFERENCES change_requests(id),
+      request_id TEXT NOT NULL REFERENCES change_requests(id),
       session_id TEXT NOT NULL REFERENCES sessions(id),
       old_room_id TEXT NOT NULL REFERENCES rooms(id),
       new_room_id TEXT NOT NULL REFERENCES rooms(id),
@@ -225,6 +226,17 @@ export function initSchema(db: DatabaseSync): void {
       credits INTEGER NOT NULL DEFAULT 3
     );
 
+    CREATE TABLE IF NOT EXISTS user_notifications (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      request_id TEXT REFERENCES change_requests(id) ON DELETE CASCADE,
+      event_type TEXT NOT NULL,
+      title TEXT NOT NULL,
+      message TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      read_at TEXT
+    );
+
     CREATE TABLE IF NOT EXISTS room_maintenance (
       id TEXT PRIMARY KEY,
       room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
@@ -235,9 +247,21 @@ export function initSchema(db: DatabaseSync): void {
       created_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS room_maintenances (
+      id TEXT PRIMARY KEY,
+      room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+      start_time TEXT NOT NULL,
+      end_time TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      created_by TEXT NOT NULL REFERENCES users(id),
+      created_at TEXT NOT NULL,
+      is_active INTEGER NOT NULL DEFAULT 1
+    );
+
     CREATE TABLE IF NOT EXISTS system_settings (
       key TEXT PRIMARY KEY,
-      value_json TEXT NOT NULL,
+      value TEXT NOT NULL DEFAULT '',
+      value_json TEXT,
       updated_at TEXT NOT NULL,
       updated_by TEXT
     );
@@ -252,13 +276,144 @@ export function initSchema(db: DatabaseSync): void {
       created_at TEXT NOT NULL
     );
   `);
+
+  migrateExistingSchema(db);
+
+  db.exec(`
+    INSERT OR IGNORE INTO system_settings (key, value, updated_at)
+    VALUES ('allow_reject', 'true', '2026-12-02T00:00:00.000Z');
+  `);
+}
+
+function migrateExistingSchema(db: DatabaseSync): void {
+  // Ensure system_settings has both value and value_json columns across old/new schemas
+  const settingCols = db.prepare("PRAGMA table_info(system_settings)").all() as Array<{ name: string }>;
+  if (!settingCols.some((c) => c.name === "value")) {
+    db.exec("ALTER TABLE system_settings ADD COLUMN value TEXT NOT NULL DEFAULT ''");
+  }
+  if (!settingCols.some((c) => c.name === "value_json")) {
+    db.exec("ALTER TABLE system_settings ADD COLUMN value_json TEXT");
+  }
+  if (!settingCols.some((c) => c.name === "updated_by")) {
+    db.exec("ALTER TABLE system_settings ADD COLUMN updated_by TEXT");
+  }
+
+  // Ensure campuses has is_active column for soft-delete (US-22)
+  const campusCols = db.prepare("PRAGMA table_info(campuses)").all() as Array<{ name: string }>;
+  if (!campusCols.some((c) => c.name === "is_active")) {
+    db.exec("ALTER TABLE campuses ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1");
+  }
+
+  // Upgrade users table CHECK constraint if existing DB lacks 'ADMIN'
+  const usersSqlRow = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'")
+    .get() as { sql?: string } | undefined;
+  if (usersSqlRow?.sql && !usersSqlRow.sql.includes("'ADMIN'")) {
+    db.exec("PRAGMA foreign_keys = OFF");
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      db.exec(`
+        CREATE TABLE users_new (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          email TEXT NOT NULL UNIQUE,
+          password_hash TEXT NOT NULL,
+          role TEXT NOT NULL CHECK (role IN ('LECTURER', 'COORDINATOR', 'STUDENT', 'ADMIN'))
+        );
+        INSERT INTO users_new (id, name, email, password_hash, role)
+        SELECT id, name, email, password_hash, role FROM users;
+        DROP TABLE users;
+        ALTER TABLE users_new RENAME TO users;
+      `);
+      db.exec("COMMIT");
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
+    } finally {
+      db.exec("PRAGMA foreign_keys = ON");
+    }
+  }
+
+  // Upgrade change_requests table CHECK constraint if existing DB lacks 'REJECTED' or 'EXPIRED'
+  const crSqlRow = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'change_requests'")
+    .get() as { sql?: string } | undefined;
+  if (crSqlRow?.sql && (!crSqlRow.sql.includes("'REJECTED'") || !crSqlRow.sql.includes("'EXPIRED'"))) {
+    db.exec("PRAGMA foreign_keys = OFF");
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      db.exec(`
+        CREATE TABLE change_requests_new (
+          id TEXT PRIMARY KEY,
+          session_id TEXT NOT NULL REFERENCES sessions(id),
+          requester_id TEXT NOT NULL REFERENCES users(id),
+          reason TEXT NOT NULL,
+          student_count INTEGER NOT NULL CHECK (student_count > 0),
+          required_features_json TEXT NOT NULL DEFAULT '[]',
+          status TEXT NOT NULL CHECK (status IN ('PENDING', 'NEEDS_REVISION', 'APPROVED', 'REJECTED', 'EXPIRED')),
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          version INTEGER NOT NULL DEFAULT 1
+        );
+        INSERT INTO change_requests_new (id, session_id, requester_id, reason, student_count, required_features_json, status, created_at, updated_at, version)
+        SELECT id, session_id, requester_id, reason, student_count, required_features_json, status, created_at, updated_at, version FROM change_requests;
+        DROP TABLE change_requests;
+        ALTER TABLE change_requests_new RENAME TO change_requests;
+      `);
+      db.exec("COMMIT");
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
+    } finally {
+      db.exec("PRAGMA foreign_keys = ON");
+    }
+  }
+
+  // Upgrade room_changes table to allow multiple reassignments (US-17) by removing UNIQUE on request_id
+  const rcSqlRow = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'room_changes'")
+    .get() as { sql?: string } | undefined;
+  if (rcSqlRow?.sql && /request_id\s+TEXT\s+NOT\s+NULL\s+UNIQUE/i.test(rcSqlRow.sql)) {
+    db.exec("PRAGMA foreign_keys = OFF");
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      db.exec(`
+        CREATE TABLE room_changes_new (
+          id TEXT PRIMARY KEY,
+          request_id TEXT NOT NULL REFERENCES change_requests(id),
+          session_id TEXT NOT NULL REFERENCES sessions(id),
+          old_room_id TEXT NOT NULL REFERENCES rooms(id),
+          new_room_id TEXT NOT NULL REFERENCES rooms(id),
+          approved_by TEXT NOT NULL REFERENCES users(id),
+          applied_at TEXT NOT NULL,
+          start_time TEXT NOT NULL,
+          end_time TEXT NOT NULL
+        );
+        INSERT INTO room_changes_new (id, request_id, session_id, old_room_id, new_room_id, approved_by, applied_at, start_time, end_time)
+        SELECT id, request_id, session_id, old_room_id, new_room_id, approved_by, applied_at, start_time, end_time FROM room_changes;
+        DROP TABLE room_changes;
+        ALTER TABLE room_changes_new RENAME TO room_changes;
+      `);
+      db.exec("COMMIT");
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
+    } finally {
+      db.exec("PRAGMA foreign_keys = ON");
+    }
+  }
 }
 
 export function seedDatabase(db: DatabaseSync): void {
-  const existing = db.prepare("SELECT COUNT(*) as count FROM users").get() as { count: number };
-  if (existing.count > 0) return;
-
   const pwHash = hashPassword("RoomShift@2026");
+  const existing = db.prepare("SELECT COUNT(*) as count FROM users").get() as { count: number };
+  if (existing.count > 0) {
+    // Ensure Admin demo account exists on upgraded databases
+    db.prepare(
+      "INSERT OR IGNORE INTO users (id, name, email, password_hash, role) VALUES (?, ?, ?, ?, ?)"
+    ).run("u-admin-1", "Quản Trị Hệ Thống", "admin1@roomshift.edu.vn", pwHash, "ADMIN");
+    return;
+  }
 
   db.exec("BEGIN IMMEDIATE");
   try {
