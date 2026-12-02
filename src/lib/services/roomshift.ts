@@ -360,6 +360,12 @@ export function findEligibleRooms(db: DatabaseSync, requestId: string) {
              AND s2.start_time < ?
              AND s2.end_time > ?
          )
+         AND NOT EXISTS (
+           SELECT 1 FROM room_maintenance rm
+           WHERE rm.room_id = r.id
+             AND julianday(rm.start_time) < julianday(?)
+             AND julianday(rm.end_time) > julianday(?)
+         )
        ORDER BY r.capacity ASC, r.code ASC`
     )
     .all(
@@ -367,6 +373,8 @@ export function findEligibleRooms(db: DatabaseSync, requestId: string) {
       reqRow.current_room_id,
       reqRow.student_count,
       reqRow.session_id,
+      reqRow.end_time,
+      reqRow.start_time,
       reqRow.end_time,
       reqRow.start_time
     ) as Array<{ id: string; code: string; building: string; floor: string; capacity: number; campus_name: string }>;
@@ -495,6 +503,24 @@ export function approveChangeRequest(
           409,
           "Phòng vừa được bố trí cho buổi học khác trùng giờ. Vui lòng chọn phòng khác.",
           "ROOM_CONFLICT"
+        );
+      }
+
+      const maintenanceConflict = db
+        .prepare(
+          `SELECT id FROM room_maintenance
+           WHERE room_id = ?
+             AND julianday(start_time) < julianday(?)
+             AND julianday(end_time) > julianday(?)
+           LIMIT 1`
+        )
+        .get(targetRoomId, reqRow.end_time, reqRow.start_time) as { id: string } | undefined;
+
+      if (maintenanceConflict) {
+        throw new DomainError(
+          409,
+          "Phòng đang trong lịch bảo trì vào khung giờ này",
+          "ROOM_UNDER_MAINTENANCE"
         );
       }
 
