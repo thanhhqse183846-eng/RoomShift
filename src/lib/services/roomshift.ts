@@ -357,8 +357,8 @@ export function findEligibleRooms(db: DatabaseSync, requestId: string) {
            SELECT 1 FROM sessions s2
            WHERE s2.room_id = r.id
              AND s2.id != ?
-             AND s2.start_time < ?
-             AND s2.end_time > ?
+             AND julianday(s2.start_time) < julianday(?)
+             AND julianday(s2.end_time) > julianday(?)
          )
          AND NOT EXISTS (
            SELECT 1 FROM room_maintenance rm
@@ -490,8 +490,8 @@ export function approveChangeRequest(
           `SELECT id FROM sessions
            WHERE room_id = ?
              AND id != ?
-             AND start_time < ?
-             AND end_time > ?
+             AND julianday(start_time) < julianday(?)
+             AND julianday(end_time) > julianday(?)
            LIMIT 1`
         )
         .get(targetRoomId, reqRow.session_id, reqRow.end_time, reqRow.start_time) as

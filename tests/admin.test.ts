@@ -1414,4 +1414,63 @@ describe("US-28 Analytics & CSV Export and US-29 Audit Logs & Outbox Monitor/Ret
     expect(typeof retryBody.processed).toBe("number");
     expect(typeof retryBody.failed).toBe("number");
   });
+
+  it("Review fix: prevents mixed-offset session double-booking and blocks upsertRoom deactivation with future sessions", () => {
+    const db = setupSeededDb();
+    const lec3 = createUser(db, "u-admin-1", {
+      name: "GV Thứ Ba",
+      email: "lecturer3@roomshift.edu.vn",
+      password: "Password@123",
+      role: "LECTURER",
+    });
+    // 1. Mixed-offset session overlap: ses-1 is 2026-12-02T07:30:00+07:00..09:30:00+07:00 (00:30Z..02:30Z)
+    // Add a Z-offset session in r-201 at 2026-12-02T01:00:00Z..02:00:00Z (08:00..09:00+07:00)
+    upsertSession(db, "u-admin-1", {
+      classId: "cls-2",
+      lecturerId: lec3.id,
+      roomId: "r-201",
+      startTime: "2026-12-02T01:00:00.000Z",
+      endTime: "2026-12-02T02:00:00.000Z",
+    });
+
+    const req1 = createChangeRequest(db, "u-lec-1", {
+      sessionId: "ses-1",
+      reason: "Kiểm tra lệch múi giờ",
+      studentCount: 40,
+      requiredFeatures: ["PROJECTOR"],
+    }) as { id: string };
+
+    const eligible = findEligibleRooms(db, req1.id) as Array<{ id: string }>;
+    expect(eligible.some((r) => r.id === "r-201")).toBe(false);
+
+    expect(() => approveChangeRequest(db, "u-coord-1", req1.id, "r-201")).toThrowError(DomainError);
+    try {
+      approveChangeRequest(db, "u-coord-1", req1.id, "r-201");
+    } catch (err) {
+      expect((err as DomainError).code).toBe("ROOM_CONFLICT");
+    }
+
+    // 2. upsertRoom must reject isActive: false when room has a future session
+    upsertSession(db, "u-admin-1", {
+      id: "ses-future-upsert",
+      classId: "cls-1",
+      lecturerId: "u-lec-1",
+      roomId: "r-101",
+      startTime: "2099-12-02T07:30:00+07:00",
+      endTime: "2099-12-02T09:30:00+07:00",
+    });
+
+    expect(() =>
+      upsertRoom(db, "u-admin-1", {
+        id: "r-101",
+        code: "A1.101",
+        campusId: "c-1",
+        building: "Tòa A1",
+        floor: "Tầng 1",
+        capacity: 35,
+        isActive: false,
+        features: [],
+      })
+    ).toThrowError(DomainError);
+  });
 });

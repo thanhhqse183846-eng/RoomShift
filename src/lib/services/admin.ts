@@ -377,6 +377,35 @@ export function upsertFloor(
 }
 
 /** Creates or updates a room along with its feature list and writes an audit log entry. */
+function assertRoomCanDeactivate(db: DatabaseSync, roomId: string, roomCode: string): void {
+  const nowMs = Date.now();
+  const sessions = db
+    .prepare("SELECT id, end_time FROM sessions WHERE room_id = ?")
+    .all(roomId) as Array<{ id: string; end_time: string }>;
+  const hasFutureSession = sessions.some((s) => Date.parse(s.end_time) > nowMs);
+
+  const roomChanges = db
+    .prepare(
+      `SELECT rc.id, rc.end_time, s.end_time as session_end_time
+       FROM room_changes rc
+       JOIN sessions s ON s.id = rc.session_id
+       WHERE rc.new_room_id = ?
+         AND s.room_id = rc.new_room_id`
+    )
+    .all(roomId) as Array<{ id: string; end_time: string; session_end_time: string }>;
+  const hasFutureChange = roomChanges.some(
+    (rc) => Date.parse(rc.end_time) > nowMs || Date.parse(rc.session_end_time) > nowMs
+  );
+
+  if (hasFutureSession || hasFutureChange) {
+    throw new DomainError(
+      409,
+      `Không thể ngừng sử dụng phòng ${roomCode} vì đang có buổi học hoặc lịch đổi phòng sắp tới`,
+      "ROOM_HAS_ACTIVE_SESSIONS"
+    );
+  }
+}
+
 export function upsertRoom(
   db: DatabaseSync,
   actorId: string,
@@ -418,6 +447,9 @@ export function upsertRoom(
     if (existing) {
       const nextActive =
         input.isActive !== undefined ? (input.isActive ? 1 : 0) : existing.is_active;
+      if (existing.is_active === 1 && nextActive === 0) {
+        assertRoomCanDeactivate(db, id, input.code);
+      }
       db.prepare(
         `UPDATE rooms
          SET code = ?, campus_id = ?, building = ?, floor = ?, capacity = ?, is_active = ?
@@ -472,32 +504,7 @@ export function toggleRoomActive(
     }
 
     if (!isActive) {
-      const nowMs = Date.now();
-      const sessions = db
-        .prepare("SELECT id, end_time FROM sessions WHERE room_id = ?")
-        .all(roomId) as Array<{ id: string; end_time: string }>;
-      const hasFutureSession = sessions.some((s) => Date.parse(s.end_time) > nowMs);
-
-      const roomChanges = db
-        .prepare(
-          `SELECT rc.id, rc.end_time, s.end_time as session_end_time
-           FROM room_changes rc
-           JOIN sessions s ON s.id = rc.session_id
-           WHERE rc.new_room_id = ?
-             AND s.room_id = rc.new_room_id`
-        )
-        .all(roomId) as Array<{ id: string; end_time: string; session_end_time: string }>;
-      const hasFutureChange = roomChanges.some(
-        (rc) => Date.parse(rc.end_time) > nowMs || Date.parse(rc.session_end_time) > nowMs
-      );
-
-      if (hasFutureSession || hasFutureChange) {
-        throw new DomainError(
-          409,
-          `Không thể ngừng sử dụng phòng ${room.code} vì đang có buổi học hoặc lịch đổi phòng sắp tới`,
-          "ROOM_HAS_ACTIVE_SESSIONS"
-        );
-      }
+      assertRoomCanDeactivate(db, roomId, room.code);
     }
 
     db.prepare("UPDATE rooms SET is_active = ? WHERE id = ?").run(isActive ? 1 : 0, roomId);
@@ -874,6 +881,9 @@ export function upsertSemester(
     if (existing) {
       const nextActive =
         input.isActive !== undefined ? (input.isActive ? 1 : 0) : existing.is_active;
+      if (existing.is_active === 1 && nextActive === 0) {
+        assertRoomCanDeactivate(db, id, input.code);
+      }
       db.prepare(
         "UPDATE semesters SET code = ?, name = ?, start_date = ?, end_date = ?, is_active = ? WHERE id = ?"
       ).run(input.code, input.name, input.startDate, input.endDate, nextActive, id);
@@ -1237,7 +1247,7 @@ const CSV_HEADER_ALIASES: Record<string, string> = {
 };
 
 function normalizeCsvHeader(raw: string): string {
-  const cleaned = raw.trim().replace(/[_-\s]/g, "").toLowerCase();
+  const cleaned = raw.trim().replace(/[_\s-]/g, "").toLowerCase();
   return CSV_HEADER_ALIASES[cleaned] ?? raw.trim();
 }
 

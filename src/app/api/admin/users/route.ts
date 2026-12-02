@@ -67,12 +67,16 @@ export async function PATCH(req: Request) {
   const auth = await requireAuth(["ADMIN"]);
   if (auth.error) return auth.error;
   try {
-    const body = (await req.json()) as Record<string, unknown> | null;
-    const action = typeof body?.action === "string" ? body.action : "";
+    const body = await req.json();
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      throw new DomainError(400, "Payload JSON không hợp lệ", "INVALID_PAYLOAD");
+    }
+    const bodyObj = body as Record<string, unknown>;
+    const action = typeof bodyObj.action === "string" ? bodyObj.action : "";
     const payload =
-      body?.data && typeof body.data === "object" && !Array.isArray(body.data)
-        ? (body.data as Record<string, unknown>)
-        : (body ?? {});
+      bodyObj.data && typeof bodyObj.data === "object" && !Array.isArray(bodyObj.data)
+        ? (bodyObj.data as Record<string, unknown>)
+        : bodyObj;
 
     const db = getDb();
 
