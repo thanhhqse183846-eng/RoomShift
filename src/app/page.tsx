@@ -6,11 +6,13 @@ import { LoginView, type AuthUser } from "@/components/LoginView";
 import { LecturerDashboard } from "@/components/LecturerDashboard";
 import { CoordinatorDashboard } from "@/components/CoordinatorDashboard";
 import { StudentDashboard } from "@/components/StudentDashboard";
+import { AdminDashboard } from "@/components/AdminDashboard";
 
 const ROLE_LABELS: Record<AuthUser["role"], string> = {
   LECTURER: "Giảng viên",
   COORDINATOR: "Điều phối viên",
   STUDENT: "Sinh viên",
+  ADMIN: "Quản trị viên",
 };
 
 export default function HomePage() {
@@ -76,6 +78,7 @@ export default function HomePage() {
         {user.role === "LECTURER" && <LecturerDashboard />}
         {user.role === "COORDINATOR" && <CoordinatorDashboard />}
         {user.role === "STUDENT" && <StudentDashboard />}
+        {user.role === "ADMIN" && <AdminDashboard />}
       </main>
     </div>
   );

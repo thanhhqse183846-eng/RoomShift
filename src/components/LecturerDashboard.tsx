@@ -59,6 +59,10 @@ export function LecturerDashboard() {
   const [revCount, setRevCount] = useState("40");
   const [revFeatures, setRevFeatures] = useState<string[]>([]);
 
+  const [sessionFilterMode, setSessionFilterMode] = useState<"ALL" | "DAY" | "WEEK">("ALL");
+  const [sessionFilterDate, setSessionFilterDate] = useState("2026-12-02");
+  const [requestStatusFilter, setRequestStatusFilter] = useState<"ALL" | "PENDING" | "NEEDS_REVISION" | "APPROVED">("ALL");
+
   const createDialogRef = useRef<HTMLDialogElement>(null);
   const detailDialogRef = useRef<HTMLDialogElement>(null);
 
@@ -197,31 +201,72 @@ export function LecturerDashboard() {
     );
   }
 
+  const filteredSessions = sessions.filter((ses) => {
+    if (sessionFilterMode === "ALL") return true;
+    const sesDate = ses.start_time.slice(0, 10);
+    if (sessionFilterMode === "DAY") return sesDate === sessionFilterDate;
+    // WEEK: same ISO week (Mon-Sun) as sessionFilterDate
+    const target = new Date(`${sessionFilterDate}T00:00:00`);
+    const day = target.getDay();
+    const diffToMon = (day === 0 ? -6 : 1) - day;
+    const monday = new Date(target);
+    monday.setDate(target.getDate() + diffToMon);
+    const sunday = new Date(monday);
+    sunday.setDate(monday.getDate() + 6);
+    const d = new Date(`${sesDate}T00:00:00`);
+    return d >= monday && d <= sunday;
+  });
+
+  const filteredRequests = requests.filter((req) =>
+    requestStatusFilter === "ALL" ? true : req.status === requestStatusFilter
+  );
+
   return (
     <div className="space-y-8">
       <section aria-labelledby="lec-sessions-heading">
-        <div className="mb-3 flex items-center justify-between">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h2 id="lec-sessions-heading" className="flex items-center gap-2 text-lg font-bold text-slate-900">
             <Calendar className="h-5 w-5 text-blue-600" aria-hidden="true" />
             Lịch giảng dạy được phân công
           </h2>
-          <button
-            type="button"
-            onClick={() => void loadData()}
-            className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-            Làm mới
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Lọc lịch theo"
+              value={sessionFilterMode}
+              onChange={(e) => setSessionFilterMode(e.target.value as "ALL" | "DAY" | "WEEK")}
+              className="min-h-10 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700"
+            >
+              <option value="ALL">Tất cả buổi</option>
+              <option value="DAY">Theo ngày</option>
+              <option value="WEEK">Theo tuần</option>
+            </select>
+            {sessionFilterMode !== "ALL" && (
+              <input
+                type="date"
+                aria-label="Chọn ngày lọc"
+                value={sessionFilterDate}
+                onChange={(e) => setSessionFilterDate(e.target.value)}
+                className="min-h-10 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700"
+              />
+            )}
+            <button
+              type="button"
+              onClick={() => void loadData()}
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              Làm mới
+            </button>
+          </div>
         </div>
 
-        {sessions.length === 0 ? (
+        {filteredSessions.length === 0 ? (
           <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">
-            Chưa có buổi học nào được phân công.
+            Chưa có buổi học nào phù hợp với bộ lọc.
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            {sessions.map((ses) => (
+            {filteredSessions.map((ses) => (
               <article key={ses.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
                 <div className="flex items-start justify-between gap-2">
                   <div>
@@ -266,16 +311,31 @@ export function LecturerDashboard() {
       </section>
 
       <section aria-labelledby="lec-requests-heading">
-        <h2 id="lec-requests-heading" className="mb-3 text-lg font-bold text-slate-900">
-          Danh sách yêu cầu đã gửi
-        </h2>
-        {requests.length === 0 ? (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 id="lec-requests-heading" className="text-lg font-bold text-slate-900">
+            Danh sách yêu cầu đã gửi
+          </h2>
+          <select
+            aria-label="Lọc trạng thái yêu cầu"
+            value={requestStatusFilter}
+            onChange={(e) =>
+              setRequestStatusFilter(e.target.value as "ALL" | "PENDING" | "NEEDS_REVISION" | "APPROVED")
+            }
+            className="min-h-10 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700"
+          >
+            <option value="ALL">Tất cả trạng thái</option>
+            <option value="PENDING">Chờ xử lý (PENDING)</option>
+            <option value="NEEDS_REVISION">Cần bổ sung (NEEDS_REVISION)</option>
+            <option value="APPROVED">Đã duyệt (APPROVED)</option>
+          </select>
+        </div>
+        {filteredRequests.length === 0 ? (
           <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">
-            Bạn chưa gửi yêu cầu đổi phòng nào.
+            Không có yêu cầu đổi phòng nào phù hợp.
           </div>
         ) : (
           <div className="space-y-3">
-            {requests.map((req) => (
+            {filteredRequests.map((req) => (
               <div
                 key={req.id}
                 className="flex flex-col justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:flex-row sm:items-center"

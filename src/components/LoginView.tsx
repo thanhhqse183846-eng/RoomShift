@@ -7,7 +7,7 @@ export interface AuthUser {
   id: string;
   name: string;
   email: string;
-  role: "LECTURER" | "COORDINATOR" | "STUDENT";
+  role: "LECTURER" | "COORDINATOR" | "STUDENT" | "ADMIN";
 }
 
 const DEMO_ACCOUNTS = [

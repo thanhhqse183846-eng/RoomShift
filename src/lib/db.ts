@@ -18,7 +18,7 @@ export function initSchema(db: DatabaseSync): void {
       name TEXT NOT NULL,
       email TEXT NOT NULL UNIQUE,
       password_hash TEXT NOT NULL,
-      role TEXT NOT NULL CHECK (role IN ('LECTURER', 'COORDINATOR', 'STUDENT'))
+      role TEXT NOT NULL CHECK (role IN ('LECTURER', 'COORDINATOR', 'STUDENT', 'ADMIN'))
     );
 
     CREATE TABLE IF NOT EXISTS campuses (
@@ -153,6 +153,7 @@ export function seedDatabase(db: DatabaseSync): void {
     insertUser.run("u-stu-1", "Hoàng Sinh Viên (SE1801)", "student1@roomshift.edu.vn", pwHash, "STUDENT");
     insertUser.run("u-stu-2", "Võ Sinh Viên (SE1801)", "student2@roomshift.edu.vn", pwHash, "STUDENT");
     insertUser.run("u-stu-3", "Đặng Sinh Viên (SE1802)", "student3@roomshift.edu.vn", pwHash, "STUDENT");
+    insertUser.run("u-admin-1", "Quản Trị Hệ Thống", "admin1@roomshift.edu.vn", pwHash, "ADMIN");
 
     const insertCampus = db.prepare("INSERT INTO campuses (id, name, address) VALUES (?, ?, ?)");
     insertCampus.run("c-1", "Cơ sở 1 - Quận 1", "268 Lý Thường Kiệt, Quận 10, TP.HCM");

@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const RoleSchema = z.enum(["LECTURER", "COORDINATOR", "STUDENT"]);
+export const RoleSchema = z.enum(["LECTURER", "COORDINATOR", "STUDENT", "ADMIN"]);
 export type Role = z.infer<typeof RoleSchema>;
 
 export const RequestStatusSchema = z.enum(["PENDING", "NEEDS_REVISION", "APPROVED"]);
