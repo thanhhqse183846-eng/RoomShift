@@ -1,0 +1,2 @@
+# Keep the source snapshot byte-identical to the supplied file for SHA-256 checks.
+docs/product/sources/usecase_2.md -text whitespace=cr-at-eol
