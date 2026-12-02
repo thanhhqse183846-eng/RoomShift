@@ -1,8 +1,16 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { createDb, hashPassword, initSchema, seedDatabase } from "@/lib/db";
+import { SESSION_COOKIE_NAME, signSessionToken, type SessionUser } from "@/lib/auth";
 import { RoleSchema } from "@/lib/schemas";
-import { CreateMaintenanceSchema, UpsertSessionSchema } from "@/lib/admin-schemas";
+import {
+  CreateMaintenanceSchema,
+  CreateUserSchema,
+  ToggleUserActiveSchema,
+  UpdateSystemSettingsSchema,
+  UpdateUserRoleSchema,
+  UpsertSessionSchema,
+} from "@/lib/admin-schemas";
 import {
   DomainError,
   approveChangeRequest,
@@ -13,11 +21,17 @@ import {
 import {
   commitCsvImport,
   createMaintenanceWindow,
+  createUser,
+  getSystemSettings,
   listAcademics,
   listInfrastructure,
   listMaintenanceWindows,
+  listUsers,
   previewCsvImport,
   toggleRoomActive,
+  toggleUserActive,
+  updateSystemSettings,
+  updateUserRole,
   upsertBuilding,
   upsertCampus,
   upsertClass,
@@ -28,6 +42,22 @@ import {
   upsertSession,
   upsertSubject,
 } from "@/lib/services/admin";
+import { POST as coordinatorApprovePost } from "@/app/api/coordinator/requests/[id]/approve/route";
+import { GET as adminUsersGet, POST as adminUsersPost } from "@/app/api/admin/users/route";
+import { GET as adminSettingsGet, PUT as adminSettingsPut } from "@/app/api/admin/settings/route";
+
+let mockSessionUser: SessionUser | null = null;
+
+vi.mock("next/headers", () => ({
+  cookies: async () => ({
+    get: (name: string) => {
+      if (name === SESSION_COOKIE_NAME && mockSessionUser) {
+        return { value: signSessionToken(mockSessionUser) };
+      }
+      return undefined;
+    },
+  }),
+}));
 
 describe("Admin Role & Additive Schema Migration (Task 1)", () => {
   const openDbs: DatabaseSync[] = [];
@@ -787,5 +817,277 @@ describe("US-24 Academic Data CRUD and US-25 CSV Import Preview/Commit (Task 3)"
       .prepare("SELECT action, target_type FROM audit_logs WHERE target_type = 'import'")
       .all() as Array<{ action: string; target_type: string }>;
     expect(auditLogs.length).toBeGreaterThanOrEqual(4);
+  });
+});
+
+describe("US-26 User & Role Management and US-27 System Settings (Task 4)", () => {
+  const openDbs: DatabaseSync[] = [];
+
+  function setupSeededDb(): DatabaseSync {
+    const db = createDb(":memory:");
+    seedDatabase(db);
+    openDbs.push(db);
+    return db;
+  }
+
+  afterEach(() => {
+    mockSessionUser = null;
+    while (openDbs.length > 0) {
+      openDbs.pop()?.close();
+    }
+  });
+
+  it("US-26: validates schemas and createUser hashes password, sets is_active = 1, rejects duplicate email (EMAIL_EXISTS), and writes audit_logs", () => {
+    const db = setupSeededDb();
+
+    const parsed = CreateUserSchema.parse({
+      name: "  ThS. Nguyễn Giảng Viên Mới  ",
+      email: "NewLec@RoomShift.edu.vn",
+      password: "Password@123",
+      role: "LECTURER",
+    });
+    expect(parsed.name).toBe("ThS. Nguyễn Giảng Viên Mới");
+
+    const created = createUser(db, "u-admin-1", parsed);
+    expect(created.id).toBeTruthy();
+    expect(created.email).toBe("newlec@roomshift.edu.vn");
+    expect(created.role).toBe("LECTURER");
+    expect(created.is_active).toBe(1);
+    expect("password_hash" in created).toBe(false);
+
+    // Stored hash matches hashPassword and authenticates cleanly
+    const rawRow = db
+      .prepare("SELECT password_hash, is_active FROM users WHERE id = ?")
+      .get(created.id) as { password_hash: string; is_active: number };
+    expect(rawRow.password_hash).toBe(hashPassword("Password@123"));
+    expect(rawRow.is_active).toBe(1);
+    expect(authenticateUser(db, "newlec@roomshift.edu.vn", "Password@123")?.id).toBe(created.id);
+
+    // listUsers omits password_hash
+    const users = listUsers(db);
+    expect(users.some((u) => u.id === created.id)).toBe(true);
+    expect(users.every((u) => !("password_hash" in u))).toBe(true);
+
+    // Duplicate email (case-insensitive) throws DomainError(409, ..., "EMAIL_EXISTS")
+    let dupErr: unknown;
+    try {
+      createUser(db, "u-admin-1", {
+        name: "Duplicate User",
+        email: "NEWLEC@roomshift.edu.vn",
+        password: "Password@123",
+        role: "STUDENT",
+      });
+    } catch (e) {
+      dupErr = e;
+    }
+    expect(dupErr).toBeInstanceOf(DomainError);
+    expect((dupErr as DomainError).statusCode).toBe(409);
+    expect((dupErr as DomainError).code).toBe("EMAIL_EXISTS");
+
+    const audit = db
+      .prepare("SELECT action, target_type, target_id FROM audit_logs WHERE target_type = 'user' AND target_id = ?")
+      .get(created.id) as { action: string; target_type: string; target_id: string } | undefined;
+    expect(audit).toEqual({
+      action: "CREATE_USER",
+      target_type: "user",
+      target_id: created.id,
+    });
+  });
+
+  it("US-26: updateUserRole promotes substitute coordinator and blocks demoting the last active ADMIN (LAST_ADMIN)", () => {
+    const db = setupSeededDb();
+
+    const roleInput = UpdateUserRoleSchema.parse({ userId: "u-lec-1", role: "COORDINATOR" });
+    const promoted = updateUserRole(db, "u-admin-1", roleInput.userId, roleInput.role);
+    expect(promoted.role).toBe("COORDINATOR");
+
+    // Only u-admin-1 is an active ADMIN right now -> demoting must fail with LAST_ADMIN
+    let lastAdminErr: unknown;
+    try {
+      updateUserRole(db, "u-admin-1", "u-admin-1", "COORDINATOR");
+    } catch (e) {
+      lastAdminErr = e;
+    }
+    expect(lastAdminErr).toBeInstanceOf(DomainError);
+    expect((lastAdminErr as DomainError).statusCode).toBe(409);
+    expect((lastAdminErr as DomainError).code).toBe("LAST_ADMIN");
+
+    // Creating a second active ADMIN allows demoting the first one
+    const secondAdmin = createUser(db, "u-admin-1", {
+      name: "Admin Dự Phòng",
+      email: "admin2@roomshift.edu.vn",
+      password: "Password@123",
+      role: "ADMIN",
+    });
+    const demoted = updateUserRole(db, secondAdmin.id, "u-admin-1", "COORDINATOR");
+    expect(demoted.role).toBe("COORDINATOR");
+
+    const roleLogs = db
+      .prepare("SELECT action, target_id FROM audit_logs WHERE action = 'UPDATE_USER_ROLE'")
+      .all() as Array<{ action: string; target_id: string }>;
+    expect(roleLogs.map((l) => l.target_id)).toEqual(["u-lec-1", "u-admin-1"]);
+  });
+
+  it("US-26: toggleUserActive locks/unlocks accounts and blocks self-lock or locking the last active ADMIN", () => {
+    const db = setupSeededDb();
+
+    const lockInput = ToggleUserActiveSchema.parse({ userId: "u-lec-2", isActive: false });
+    const locked = toggleUserActive(db, "u-admin-1", lockInput.userId, lockInput.isActive);
+    expect(locked.is_active).toBe(0);
+    expect(authenticateUser(db, "lecturer2@roomshift.edu.vn", "RoomShift@2026")).toBeNull();
+
+    const unlocked = toggleUserActive(db, "u-admin-1", "u-lec-2", true);
+    expect(unlocked.is_active).toBe(1);
+    expect(authenticateUser(db, "lecturer2@roomshift.edu.vn", "RoomShift@2026")?.id).toBe("u-lec-2");
+
+    // Self-lock must be blocked with 409
+    let selfErr: unknown;
+    try {
+      toggleUserActive(db, "u-admin-1", "u-admin-1", false);
+    } catch (e) {
+      selfErr = e;
+    }
+    expect(selfErr).toBeInstanceOf(DomainError);
+    expect((selfErr as DomainError).statusCode).toBe(409);
+
+    // Locking the last active ADMIN by another actor must also be blocked with 409 LAST_ADMIN
+    let lastAdminLockErr: unknown;
+    try {
+      toggleUserActive(db, "u-coord-1", "u-admin-1", false);
+    } catch (e) {
+      lastAdminLockErr = e;
+    }
+    expect(lastAdminLockErr).toBeInstanceOf(DomainError);
+    expect((lastAdminLockErr as DomainError).statusCode).toBe(409);
+    expect((lastAdminLockErr as DomainError).code).toBe("LAST_ADMIN");
+  });
+
+  it("US-26 Policy check (Issue #45 AC): ADMIN role CANNOT approve change requests and admin endpoints enforce ADMIN role", async () => {
+    mockSessionUser = {
+      id: "u-admin-1",
+      name: "Quản trị viên Hệ thống",
+      email: "admin1@roomshift.edu.vn",
+      role: "ADMIN",
+    };
+
+    const approveReq = new Request("http://localhost/api/coordinator/requests/req-1/approve", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ targetRoomId: "r-201" }),
+    });
+    const approveRes = await coordinatorApprovePost(approveReq, {
+      params: Promise.resolve({ id: "req-1" }),
+    });
+    expect(approveRes.status).toBe(403);
+
+    // Unauthenticated requests to /api/admin/users and /api/admin/settings -> 401
+    mockSessionUser = null;
+    expect((await adminUsersGet()).status).toBe(401);
+    expect((await adminSettingsGet()).status).toBe(401);
+
+    // Non-ADMIN (COORDINATOR) requests to /api/admin/users and /api/admin/settings -> 403
+    mockSessionUser = {
+      id: "u-coord-1",
+      name: "Lê Minh Điều Phối",
+      email: "coordinator1@roomshift.edu.vn",
+      role: "COORDINATOR",
+    };
+    const userPostRes = await adminUsersPost(
+      new Request("http://localhost/api/admin/users", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "Test",
+          email: "test@roomshift.edu.vn",
+          password: "Password@123",
+          role: "STUDENT",
+        }),
+      })
+    );
+    expect(userPostRes.status).toBe(403);
+
+    const settingsPutRes = await adminSettingsPut(
+      new Request("http://localhost/api/admin/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ allowReject: true }),
+      })
+    );
+    expect(settingsPutRes.status).toBe(403);
+  });
+
+  it("US-27: getSystemSettings returns defaults merged with DB rows and updateSystemSettings persists & logs audit_logs", () => {
+    const db = setupSeededDb();
+
+    // Fresh DB returns default settings
+    expect(getSystemSettings(db)).toEqual({
+      allowReject: false,
+      minLeadHours: 2,
+      rankingWeights: {
+        capacityFit: 50,
+        sameBuilding: 30,
+        featureMatch: 20,
+      },
+    });
+
+    // Existing row in system_settings is merged with defaults
+    db.prepare(
+      "INSERT INTO system_settings (key, value_json, updated_at, updated_by) VALUES (?, ?, ?, ?)"
+    ).run("minLeadHours", JSON.stringify(6), new Date().toISOString(), "u-admin-1");
+    expect(getSystemSettings(db)).toEqual({
+      allowReject: false,
+      minLeadHours: 6,
+      rankingWeights: {
+        capacityFit: 50,
+        sameBuilding: 30,
+        featureMatch: 20,
+      },
+    });
+
+    // Validate & update full settings
+    const parsed = UpdateSystemSettingsSchema.parse({
+      allowReject: true,
+      minLeadHours: 4,
+      rankingWeights: {
+        capacityFit: 60,
+        sameBuilding: 25,
+        featureMatch: 15,
+      },
+    });
+    const updated = updateSystemSettings(db, "u-admin-1", parsed);
+    expect(updated).toEqual({
+      allowReject: true,
+      minLeadHours: 4,
+      rankingWeights: {
+        capacityFit: 60,
+        sameBuilding: 25,
+        featureMatch: 15,
+      },
+    });
+    expect(getSystemSettings(db)).toEqual(updated);
+
+    // Partial update preserves untouched keys
+    const partial = updateSystemSettings(db, "u-admin-1", { minLeadHours: 8 });
+    expect(partial).toEqual({
+      allowReject: true,
+      minLeadHours: 8,
+      rankingWeights: {
+        capacityFit: 60,
+        sameBuilding: 25,
+        featureMatch: 15,
+      },
+    });
+
+    const rows = db
+      .prepare("SELECT key, value_json, updated_by FROM system_settings")
+      .all() as Array<{ key: string; value_json: string; updated_by: string | null }>;
+    expect(rows.length).toBeGreaterThanOrEqual(3);
+    expect(rows.every((r) => r.updated_by === "u-admin-1")).toBe(true);
+
+    const logs = db
+      .prepare("SELECT action, target_type, target_id FROM audit_logs WHERE target_type = 'system_settings'")
+      .all() as Array<{ action: string; target_type: string; target_id: string }>;
+    expect(logs).toHaveLength(2);
+    expect(logs[0]?.action).toBe("UPDATE_SYSTEM_SETTINGS");
   });
 });

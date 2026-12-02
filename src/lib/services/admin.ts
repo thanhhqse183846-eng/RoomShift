@@ -5,7 +5,9 @@ import {
   type CsvEntityType,
   type RoomFeatureInput,
 } from "../admin-schemas";
+import { hashPassword } from "../db";
 import { FEATURE_OPTIONS } from "../format";
+import type { Role } from "../schemas";
 import { DomainError } from "./roomshift";
 
 function uid(prefix: string): string {
@@ -1693,5 +1695,263 @@ export function commitCsvImport(
       skipped,
       errors: preview.errors,
     };
+  });
+}
+
+export interface AdminUserRow {
+  id: string;
+  name: string;
+  email: string;
+  role: Role;
+  is_active: number;
+}
+
+export interface SystemSettings {
+  allowReject: boolean;
+  minLeadHours: number;
+  rankingWeights: {
+    capacityFit: number;
+    sameBuilding: number;
+    featureMatch: number;
+  };
+}
+
+export interface UpdateSystemSettingsInput {
+  allowReject?: boolean;
+  minLeadHours?: number;
+  rankingWeights?: Partial<SystemSettings["rankingWeights"]>;
+}
+
+const DEFAULT_SYSTEM_SETTINGS: SystemSettings = {
+  allowReject: false,
+  minLeadHours: 2,
+  rankingWeights: {
+    capacityFit: 50,
+    sameBuilding: 30,
+    featureMatch: 20,
+  },
+};
+
+function countActiveAdmins(db: DatabaseSync): number {
+  const row = db
+    .prepare("SELECT COUNT(*) as count FROM users WHERE role = 'ADMIN' AND is_active = 1")
+    .get() as { count: number };
+  return row.count;
+}
+
+/** Lists all user accounts without exposing password hashes. */
+export function listUsers(db: DatabaseSync): AdminUserRow[] {
+  return db
+    .prepare("SELECT id, name, email, role, is_active FROM users ORDER BY role ASC, name ASC")
+    .all() as unknown as AdminUserRow[];
+}
+
+/** Creates an active user account with a hashed password and records an audit log entry. */
+export function createUser(
+  db: DatabaseSync,
+  actorId: string,
+  input: { name: string; email: string; password: string; role: Role }
+): AdminUserRow {
+  const name = input.name.trim();
+  const email = input.email.trim().toLowerCase();
+
+  return withTransaction(db, () => {
+    const existing = db
+      .prepare("SELECT id FROM users WHERE LOWER(email) = ?")
+      .get(email) as { id: string } | undefined;
+    if (existing) {
+      throw new DomainError(409, "Email này đã tồn tại trong hệ thống", "EMAIL_EXISTS");
+    }
+
+    const id = uid("u");
+    const passwordHash = hashPassword(input.password);
+    db.prepare(
+      `INSERT INTO users (id, name, email, password_hash, role, is_active)
+       VALUES (?, ?, ?, ?, ?, 1)`
+    ).run(id, name, email, passwordHash, input.role);
+
+    recordAuditLog(db, actorId, "CREATE_USER", "user", id, {
+      name,
+      email,
+      role: input.role,
+    });
+
+    return {
+      id,
+      name,
+      email,
+      role: input.role,
+      is_active: 1,
+    };
+  });
+}
+
+/** Changes a user's role while preventing demotion of the last active ADMIN. */
+export function updateUserRole(
+  db: DatabaseSync,
+  actorId: string,
+  userId: string,
+  role: Role
+): AdminUserRow {
+  return withTransaction(db, () => {
+    const user = db
+      .prepare("SELECT id, name, email, role, is_active FROM users WHERE id = ?")
+      .get(userId) as AdminUserRow | undefined;
+    if (!user) {
+      throw new DomainError(404, "Không tìm thấy người dùng", "USER_NOT_FOUND");
+    }
+
+    if (user.role === "ADMIN" && user.is_active === 1 && role !== "ADMIN" && countActiveAdmins(db) <= 1) {
+      throw new DomainError(
+        409,
+        "Không thể hạ quyền quản trị viên hoạt động cuối cùng",
+        "LAST_ADMIN"
+      );
+    }
+
+    db.prepare("UPDATE users SET role = ? WHERE id = ?").run(role, userId);
+    recordAuditLog(db, actorId, "UPDATE_USER_ROLE", "user", userId, {
+      email: user.email,
+      previousRole: user.role,
+      nextRole: role,
+    });
+
+    return { ...user, role };
+  });
+}
+
+/** Locks or unlocks a user account while blocking self-lock and locking the last active ADMIN. */
+export function toggleUserActive(
+  db: DatabaseSync,
+  actorId: string,
+  userId: string,
+  isActive: boolean
+): AdminUserRow {
+  return withTransaction(db, () => {
+    const user = db
+      .prepare("SELECT id, name, email, role, is_active FROM users WHERE id = ?")
+      .get(userId) as AdminUserRow | undefined;
+    if (!user) {
+      throw new DomainError(404, "Không tìm thấy người dùng", "USER_NOT_FOUND");
+    }
+
+    if (!isActive) {
+      if (userId === actorId) {
+        throw new DomainError(
+          409,
+          "Không thể tự khóa tài khoản của chính mình",
+          "SELF_LOCK_FORBIDDEN"
+        );
+      }
+      if (user.role === "ADMIN" && user.is_active === 1 && countActiveAdmins(db) <= 1) {
+        throw new DomainError(
+          409,
+          "Không thể khóa quản trị viên hoạt động cuối cùng",
+          "LAST_ADMIN"
+        );
+      }
+    }
+
+    const nextActive = isActive ? 1 : 0;
+    db.prepare("UPDATE users SET is_active = ? WHERE id = ?").run(nextActive, userId);
+    recordAuditLog(db, actorId, isActive ? "UNLOCK_USER" : "LOCK_USER", "user", userId, {
+      email: user.email,
+      isActive,
+    });
+
+    return { ...user, is_active: nextActive };
+  });
+}
+
+/** Returns default system settings merged with any persisted rows in `system_settings`. */
+export function getSystemSettings(db: DatabaseSync): SystemSettings {
+  const rows = db
+    .prepare("SELECT key, value_json FROM system_settings")
+    .all() as Array<{ key: string; value_json: string }>;
+
+  const settings: SystemSettings = {
+    allowReject: DEFAULT_SYSTEM_SETTINGS.allowReject,
+    minLeadHours: DEFAULT_SYSTEM_SETTINGS.minLeadHours,
+    rankingWeights: { ...DEFAULT_SYSTEM_SETTINGS.rankingWeights },
+  };
+
+  for (const row of rows) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(row.value_json);
+    } catch {
+      continue;
+    }
+
+    if (row.key === "allowReject" && typeof parsed === "boolean") {
+      settings.allowReject = parsed;
+    } else if (row.key === "minLeadHours" && typeof parsed === "number" && Number.isFinite(parsed)) {
+      settings.minLeadHours = parsed;
+    } else if (
+      row.key === "rankingWeights" &&
+      parsed &&
+      typeof parsed === "object" &&
+      !Array.isArray(parsed)
+    ) {
+      const weights = parsed as Record<string, unknown>;
+      if (typeof weights.capacityFit === "number" && Number.isFinite(weights.capacityFit)) {
+        settings.rankingWeights.capacityFit = weights.capacityFit;
+      }
+      if (typeof weights.sameBuilding === "number" && Number.isFinite(weights.sameBuilding)) {
+        settings.rankingWeights.sameBuilding = weights.sameBuilding;
+      }
+      if (typeof weights.featureMatch === "number" && Number.isFinite(weights.featureMatch)) {
+        settings.rankingWeights.featureMatch = weights.featureMatch;
+      }
+    }
+  }
+
+  return settings;
+}
+
+/** Persists system configuration keys to `system_settings` and writes an audit log entry. */
+export function updateSystemSettings(
+  db: DatabaseSync,
+  adminId: string,
+  input: UpdateSystemSettingsInput
+): SystemSettings {
+  return withTransaction(db, () => {
+    const current = getSystemSettings(db);
+    const next: SystemSettings = {
+      allowReject: input.allowReject ?? current.allowReject,
+      minLeadHours: input.minLeadHours ?? current.minLeadHours,
+      rankingWeights: {
+        capacityFit: input.rankingWeights?.capacityFit ?? current.rankingWeights.capacityFit,
+        sameBuilding: input.rankingWeights?.sameBuilding ?? current.rankingWeights.sameBuilding,
+        featureMatch: input.rankingWeights?.featureMatch ?? current.rankingWeights.featureMatch,
+      },
+    };
+
+    const ts = nowIso();
+    const upsertStmt = db.prepare(
+      `INSERT INTO system_settings (key, value_json, updated_at, updated_by)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET
+         value_json = excluded.value_json,
+         updated_at = excluded.updated_at,
+         updated_by = excluded.updated_by`
+    );
+
+    const entries: Array<[keyof SystemSettings, unknown]> = [
+      ["allowReject", next.allowReject],
+      ["minLeadHours", next.minLeadHours],
+      ["rankingWeights", next.rankingWeights],
+    ];
+    for (const [key, value] of entries) {
+      upsertStmt.run(key, JSON.stringify(value), ts, adminId);
+    }
+
+    recordAuditLog(db, adminId, "UPDATE_SYSTEM_SETTINGS", "system_settings", "global", {
+      allowReject: next.allowReject,
+      minLeadHours: next.minLeadHours,
+      rankingWeights: next.rankingWeights,
+    });
+
+    return next;
   });
 }

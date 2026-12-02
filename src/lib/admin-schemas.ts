@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { RoleSchema } from "./schemas";
 
 export const RoomFeatureInputSchema = z.union([
   z.string().trim().min(1, "Mã thiết bị không được để trống"),
@@ -136,4 +137,38 @@ export const CsvImportRequestSchema = z.object({
   csvText: z.string().min(1, "Nội dung CSV không được để trống"),
   mode: z.enum(["preview", "commit"]).optional(),
   action: z.enum(["preview", "commit"]).optional(),
+});
+
+export const CreateUserSchema = z.object({
+  name: z.string().trim().min(2, "Họ tên tối thiểu 2 ký tự").max(200),
+  email: z.string().trim().email("Email không hợp lệ").max(200),
+  password: z.string().min(6, "Mật khẩu tối thiểu 6 ký tự").max(200),
+  role: RoleSchema,
+});
+
+export const UpdateUserRoleSchema = z.object({
+  userId: z.string().trim().min(1, "Vui lòng chọn người dùng"),
+  role: RoleSchema,
+});
+
+export const ToggleUserActiveSchema = z.object({
+  userId: z.string().trim().min(1, "Vui lòng chọn người dùng"),
+  isActive: z.boolean(),
+});
+
+export const RankingWeightsSchema = z.object({
+  capacityFit: z.number().finite().min(0, "Trọng số không được âm").max(100, "Trọng số tối đa 100"),
+  sameBuilding: z.number().finite().min(0, "Trọng số không được âm").max(100, "Trọng số tối đa 100"),
+  featureMatch: z.number().finite().min(0, "Trọng số không được âm").max(100, "Trọng số tối đa 100"),
+});
+
+export const UpdateSystemSettingsSchema = z.object({
+  allowReject: z.boolean().optional(),
+  minLeadHours: z
+    .number()
+    .int("Số giờ báo trước tối thiểu phải là số nguyên")
+    .min(0, "Số giờ báo trước tối thiểu không được âm")
+    .max(720, "Số giờ báo trước tối đa là 720")
+    .optional(),
+  rankingWeights: RankingWeightsSchema.partial().optional(),
 });
