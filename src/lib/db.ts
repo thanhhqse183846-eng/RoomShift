@@ -647,8 +647,8 @@ export function seedDatabase(db: DatabaseSync): void {
 /**
  * Idempotently seeds additional multi-subject courses, student enrollments, and upcoming sessions
  * so students & lecturers see a rich realistic schedule across multiple subjects.
- * Uses only rooms r-102, r-202, r-c2-101 on future dates (2026-12-05..09) to stay conflict-free
- * with core fixture dates (2026-12-02) and room-deactivation tests on r-101/r-201/r-302.
+ * Additional sessions start three days after the core demo date. INSERT OR IGNORE
+ * preserves schedules that already exist when upgrading a database.
  */
 function seedAdditionalSubjects(db: DatabaseSync): void {
   const hasCoreData = db
@@ -711,21 +711,25 @@ function seedAdditionalSubjects(db: DatabaseSync): void {
     const insertSession = db.prepare(
       "INSERT OR IGNORE INTO sessions (id, class_id, lecturer_id, room_id, start_time, end_time, version) VALUES (?, ?, ?, ?, ?, ?, 1)"
     );
+    const core = db.prepare("SELECT start_time FROM sessions WHERE id = 'ses-1'").get() as { start_time: string } | undefined;
+    const baseDay = Date.parse(`${core?.start_time.slice(0, 10) ?? new Date().toISOString().slice(0, 10)}T00:00:00Z`);
+    const slot = (dayOffset: number, time: string) =>
+      `${new Date(baseDay + dayOffset * 86_400_000).toISOString().slice(0, 10)}T${time}:00+07:00`;
     // FPT standard slots: Slot 1 (07:00-09:15), Slot 2 (09:30-11:45), Slot 3 (12:30-14:45), Slot 4 (15:00-17:15)
-    insertSession.run("ses-5", "cls-3", "u-lec-1", "r-102", "2026-12-05T07:00:00+07:00", "2026-12-05T09:15:00+07:00");
-    insertSession.run("ses-6", "cls-4", "u-lec-2", "r-202", "2026-12-06T12:30:00+07:00", "2026-12-06T14:45:00+07:00");
-    insertSession.run("ses-7", "cls-5", "u-lec-1", "r-202", "2026-12-07T09:30:00+07:00", "2026-12-07T11:45:00+07:00");
-    insertSession.run("ses-8", "cls-6", "u-lec-2", "r-c2-101", "2026-12-08T07:00:00+07:00", "2026-12-08T09:15:00+07:00");
-    insertSession.run("ses-9", "cls-7", "u-lec-1", "r-102", "2026-12-09T12:30:00+07:00", "2026-12-09T14:45:00+07:00");
+    insertSession.run("ses-5", "cls-3", "u-lec-1", "r-102", slot(3, "07:00"), slot(3, "09:15"));
+    insertSession.run("ses-6", "cls-4", "u-lec-2", "r-202", slot(4, "12:30"), slot(4, "14:45"));
+    insertSession.run("ses-7", "cls-5", "u-lec-1", "r-202", slot(5, "09:30"), slot(5, "11:45"));
+    insertSession.run("ses-8", "cls-6", "u-lec-2", "r-c2-101", slot(6, "07:00"), slot(6, "09:15"));
+    insertSession.run("ses-9", "cls-7", "u-lec-1", "r-102", slot(7, "12:30"), slot(7, "14:45"));
 
     if (hasFloorRooms) {
-      insertSession.run("ses-10", "cls-8", "u-lec-2", "r-205", "2026-12-05T09:30:00+07:00", "2026-12-05T11:45:00+07:00");
-      insertSession.run("ses-11", "cls-9", "u-lec-1", "r-305", "2026-12-06T15:00:00+07:00", "2026-12-06T17:15:00+07:00");
-      insertSession.run("ses-12", "cls-10", "u-lec-2", "r-405", "2026-12-08T09:30:00+07:00", "2026-12-08T11:45:00+07:00");
-      insertSession.run("ses-13", "cls-11", "u-lec-1", "r-505", "2026-12-09T07:00:00+07:00", "2026-12-09T09:15:00+07:00");
-      insertSession.run("ses-14", "cls-12", "u-lec-2", "r-605", "2026-12-10T07:00:00+07:00", "2026-12-10T09:15:00+07:00");
-      insertSession.run("ses-15", "cls-13", "u-lec-1", "r-405", "2026-12-11T09:30:00+07:00", "2026-12-11T11:45:00+07:00");
-      insertSession.run("ses-16", "cls-14", "u-lec-2", "r-505", "2026-12-12T15:00:00+07:00", "2026-12-12T17:15:00+07:00");
+      insertSession.run("ses-10", "cls-8", "u-lec-2", "r-205", slot(3, "09:30"), slot(3, "11:45"));
+      insertSession.run("ses-11", "cls-9", "u-lec-1", "r-305", slot(4, "15:00"), slot(4, "17:15"));
+      insertSession.run("ses-12", "cls-10", "u-lec-2", "r-405", slot(6, "09:30"), slot(6, "11:45"));
+      insertSession.run("ses-13", "cls-11", "u-lec-1", "r-505", slot(7, "07:00"), slot(7, "09:15"));
+      insertSession.run("ses-14", "cls-12", "u-lec-2", "r-605", slot(8, "07:00"), slot(8, "09:15"));
+      insertSession.run("ses-15", "cls-13", "u-lec-1", "r-405", slot(9, "09:30"), slot(9, "11:45"));
+      insertSession.run("ses-16", "cls-14", "u-lec-2", "r-505", slot(10, "15:00"), slot(10, "17:15"));
     }
 
     db.exec("COMMIT");

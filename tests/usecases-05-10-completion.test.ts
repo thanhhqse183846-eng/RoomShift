@@ -93,8 +93,8 @@ describe("Selected rows 7–12: deadline, withdrawal and migration regressions",
     expect(getRequestDetail(db, req.id, lecturer).status).toBe("NEEDS_REVISION");
   });
 
-  it("seeds fresh demo sessions in the future even late in the Vietnam day", () => {
-    vi.setSystemTime(new Date("2026-12-03T23:59:00+07:00"));
+  it.each(["2026-12-03T23:59:00+07:00", "2027-02-15T23:59:00+07:00"])("seeds fresh demo sessions in the future at %s", (now) => {
+    vi.setSystemTime(new Date(now));
     const fresh = createDb(":memory:");
     try {
       seedDatabase(fresh);
