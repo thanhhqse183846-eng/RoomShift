@@ -558,8 +558,8 @@ export function seedDatabase(db: DatabaseSync): void {
     }
 
     const insertClass = db.prepare("INSERT INTO classes (id, code, name) VALUES (?, ?, ?)");
-    insertClass.run("cls-1", "SE1801", "SWP391 — Application Development Project (SE1801)");
-    insertClass.run("cls-2", "SE1802", "PRJ301 — Java Web Application Development (SE1802)");
+    insertClass.run("cls-1", "SE1801", "SWP391 — Software Development Project (Đồ án phát triển phần mềm)");
+    insertClass.run("cls-2", "SE1802", "PRJ301 — Java Web Application Development");
 
     const insertEnroll = db.prepare("INSERT INTO enrollments (id, class_id, student_id) VALUES (?, ?, ?)");
     insertEnroll.run("enr-1", "cls-1", "u-stu-1");
@@ -621,40 +621,48 @@ function seedAdditionalSubjects(db: DatabaseSync): void {
   db.exec("BEGIN IMMEDIATE");
   try {
     const insertClass = db.prepare("INSERT OR IGNORE INTO classes (id, code, name) VALUES (?, ?, ?)");
-    insertClass.run("cls-3", "PRN222", "Advanced Cross-Platform Application Programming With .NET");
-    insertClass.run("cls-4", "SWD392", "Software Architecture and Design");
-    insertClass.run("cls-5", "SWT301", "Software Testing");
-    insertClass.run("cls-6", "PRM392", "Mobile Programming");
-    insertClass.run("cls-7", "FER202", "Front-End Web Development with React");
-    insertClass.run("cls-8", "SDN302", "Server-Side Development with NodeJS, Express, and MongoDB");
-    insertClass.run("cls-9", "CSD201", "Data Structures and Algorithms");
-    insertClass.run("cls-10", "DBI202", "Introduction to Databases");
-    insertClass.run("cls-11", "EXE101", "Experiential Entrepreneurship 1");
-    insertClass.run("cls-12", "ENT301", "English for IT & Technical Communication");
+    // 12 môn cốt lõi ngành SE Đại học FPT
+    insertClass.run("cls-3", "PRF192", "Programming Fundamentals — Lập trình cơ bản với C");
+    insertClass.run("cls-4", "PRO192", "Object-Oriented Programming — Lập trình hướng đối tượng với Java");
+    insertClass.run("cls-5", "CSD201", "Data Structures and Algorithms — Cấu trúc dữ liệu và Giải thuật");
+    insertClass.run("cls-6", "PRJ301", "Java Web Application Development");
+    insertClass.run("cls-7", "MAD101", "Discrete Mathematics — Toán rời rạc");
+    insertClass.run("cls-8", "MAS291", "Statistics and Probability — Xác suất thống kê");
+    insertClass.run("cls-9", "DBI202", "Introduction to Databases — Cơ sở dữ liệu");
+    insertClass.run("cls-10", "CEA201", "Computer Organization and Architecture — Tổ chức và Kiến trúc máy tính");
+    insertClass.run("cls-11", "OSG202", "Operating Systems — Hệ điều hành");
+    insertClass.run("cls-12", "SWP391", "Software Development Project — Đồ án phát triển phần mềm");
+    insertClass.run("cls-13", "SWT301", "Software Testing — Kiểm thử phần mềm");
+    insertClass.run("cls-14", "SWR302", "Software Requirements — Yêu cầu phần mềm");
 
     const insertEnroll = db.prepare(
       "INSERT OR IGNORE INTO enrollments (id, class_id, student_id) VALUES (?, ?, ?)"
     );
-    // student1: 8 FPT SE subjects (SE1801/SWP391, PRN222, SWD392, SWT301, PRM392, FER202, SDN302, ENT301)
+    // student1: SE1801 + PRF192, PRO192, CSD201, PRJ301, MAD101, DBI202, OSG202, SWT301, SWR302
     insertEnroll.run("enr-4", "cls-3", "u-stu-1");
     insertEnroll.run("enr-5", "cls-4", "u-stu-1");
     insertEnroll.run("enr-6", "cls-5", "u-stu-1");
     insertEnroll.run("enr-7", "cls-6", "u-stu-1");
     insertEnroll.run("enr-12", "cls-7", "u-stu-1");
-    insertEnroll.run("enr-13", "cls-8", "u-stu-1");
-    insertEnroll.run("enr-14", "cls-12", "u-stu-1");
-    // student2: 6 FPT SE subjects (SE1801/SWP391, PRN222, SWD392, CSD201, DBI202, EXE101)
+    insertEnroll.run("enr-13", "cls-9", "u-stu-1");
+    insertEnroll.run("enr-14", "cls-11", "u-stu-1");
+    insertEnroll.run("enr-21", "cls-13", "u-stu-1");
+    insertEnroll.run("enr-22", "cls-14", "u-stu-1");
+    // student2: SE1801 + PRF192, PRO192, MAS291, CEA201, SWP391, SWT301
     insertEnroll.run("enr-8", "cls-3", "u-stu-2");
     insertEnroll.run("enr-9", "cls-4", "u-stu-2");
-    insertEnroll.run("enr-15", "cls-9", "u-stu-2");
+    insertEnroll.run("enr-15", "cls-8", "u-stu-2");
     insertEnroll.run("enr-16", "cls-10", "u-stu-2");
-    insertEnroll.run("enr-17", "cls-11", "u-stu-2");
-    // student3: 6 FPT SE subjects (SE1802/PRJ301, SWT301, PRM392, FER202, DBI202, ENT301; stays excluded from cls-1)
+    insertEnroll.run("enr-17", "cls-12", "u-stu-2");
+    insertEnroll.run("enr-23", "cls-13", "u-stu-2");
+    // student3: SE1802 + CSD201, MAD101, MAS291, DBI202, CEA201, OSG202, SWR302 (excluded from cls-1)
     insertEnroll.run("enr-10", "cls-5", "u-stu-3");
-    insertEnroll.run("enr-11", "cls-6", "u-stu-3");
-    insertEnroll.run("enr-18", "cls-7", "u-stu-3");
-    insertEnroll.run("enr-19", "cls-10", "u-stu-3");
-    insertEnroll.run("enr-20", "cls-12", "u-stu-3");
+    insertEnroll.run("enr-11", "cls-7", "u-stu-3");
+    insertEnroll.run("enr-18", "cls-8", "u-stu-3");
+    insertEnroll.run("enr-19", "cls-9", "u-stu-3");
+    insertEnroll.run("enr-20", "cls-10", "u-stu-3");
+    insertEnroll.run("enr-24", "cls-11", "u-stu-3");
+    insertEnroll.run("enr-25", "cls-14", "u-stu-3");
 
     const hasFloorRooms = (
       db
@@ -670,15 +678,16 @@ function seedAdditionalSubjects(db: DatabaseSync): void {
     insertSession.run("ses-6", "cls-4", "u-lec-2", "r-202", "2026-12-06T12:30:00+07:00", "2026-12-06T14:45:00+07:00");
     insertSession.run("ses-7", "cls-5", "u-lec-1", "r-202", "2026-12-07T09:30:00+07:00", "2026-12-07T11:45:00+07:00");
     insertSession.run("ses-8", "cls-6", "u-lec-2", "r-c2-101", "2026-12-08T07:00:00+07:00", "2026-12-08T09:15:00+07:00");
-    insertSession.run("ses-9", "cls-3", "u-lec-1", "r-102", "2026-12-09T12:30:00+07:00", "2026-12-09T14:45:00+07:00");
+    insertSession.run("ses-9", "cls-7", "u-lec-1", "r-102", "2026-12-09T12:30:00+07:00", "2026-12-09T14:45:00+07:00");
 
     if (hasFloorRooms) {
-      insertSession.run("ses-10", "cls-7", "u-lec-1", "r-205", "2026-12-05T09:30:00+07:00", "2026-12-05T11:45:00+07:00");
-      insertSession.run("ses-11", "cls-8", "u-lec-2", "r-305", "2026-12-06T15:00:00+07:00", "2026-12-06T17:15:00+07:00");
-      insertSession.run("ses-12", "cls-12", "u-lec-1", "r-405", "2026-12-08T09:30:00+07:00", "2026-12-08T11:45:00+07:00");
-      insertSession.run("ses-13", "cls-9", "u-lec-2", "r-505", "2026-12-09T07:00:00+07:00", "2026-12-09T09:15:00+07:00");
-      insertSession.run("ses-14", "cls-10", "u-lec-1", "r-605", "2026-12-10T07:00:00+07:00", "2026-12-10T09:15:00+07:00");
-      insertSession.run("ses-15", "cls-11", "u-lec-2", "r-405", "2026-12-11T15:00:00+07:00", "2026-12-11T17:15:00+07:00");
+      insertSession.run("ses-10", "cls-8", "u-lec-2", "r-205", "2026-12-05T09:30:00+07:00", "2026-12-05T11:45:00+07:00");
+      insertSession.run("ses-11", "cls-9", "u-lec-1", "r-305", "2026-12-06T15:00:00+07:00", "2026-12-06T17:15:00+07:00");
+      insertSession.run("ses-12", "cls-10", "u-lec-2", "r-405", "2026-12-08T09:30:00+07:00", "2026-12-08T11:45:00+07:00");
+      insertSession.run("ses-13", "cls-11", "u-lec-1", "r-505", "2026-12-09T07:00:00+07:00", "2026-12-09T09:15:00+07:00");
+      insertSession.run("ses-14", "cls-12", "u-lec-2", "r-605", "2026-12-10T07:00:00+07:00", "2026-12-10T09:15:00+07:00");
+      insertSession.run("ses-15", "cls-13", "u-lec-1", "r-405", "2026-12-11T09:30:00+07:00", "2026-12-11T11:45:00+07:00");
+      insertSession.run("ses-16", "cls-14", "u-lec-2", "r-505", "2026-12-12T15:00:00+07:00", "2026-12-12T17:15:00+07:00");
     }
 
     db.exec("COMMIT");
