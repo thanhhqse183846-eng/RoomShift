@@ -857,133 +857,171 @@ export function LecturerDashboard({
         }
       >
         {selectedSession && (
-          <form id="create-request-form" onSubmit={handleCreateSubmit} className="space-y-5">
-            <div
-              className="rounded-2xl border p-4"
-              style={{ backgroundColor: "var(--rs-surface-2)", borderColor: "var(--rs-border)" }}
-            >
-              <p className="text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--rs-text-muted)" }}>
-                Buổi học đang chọn
-              </p>
-              <p className="mt-1 font-bold" style={{ color: "var(--rs-text)" }}>
-                {selectedSession.class_code} — {selectedSession.class_name}
-              </p>
-              <p className="mt-1 font-mono text-xs" style={{ color: "var(--rs-text-secondary)" }}>
-                {selectedSession.campus_name} • {selectedSession.building}, {selectedSession.floor} • Hiện tại:{" "}
-                {selectedSession.room_code} ({selectedSession.capacity} chỗ)
-              </p>
-              {minLeadHours > 0 && (
-                <p className="mt-2 text-[11px] font-medium" style={{ color: "var(--rs-cyan)" }}>
-                  Lưu ý chính sách (US-05): chỉ gửi được cho buổi chưa diễn ra và trước giờ học tối thiểu{" "}
-                  <strong>{minLeadHours} giờ</strong>.
+          <form
+            id="create-request-form"
+            onSubmit={handleCreateSubmit}
+            className="grid grid-cols-1 gap-6 lg:grid-cols-12"
+          >
+            {/* Left column: Session summary + student count */}
+            <div className="space-y-5 lg:col-span-5">
+              <div
+                className="rounded-2xl border p-5"
+                style={{ backgroundColor: "var(--rs-surface)", borderColor: "var(--rs-border-strong)" }}
+              >
+                <p className="text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--rs-text-muted)" }}>
+                  Buổi học đang chọn
                 </p>
+                <p className="mt-1.5 text-lg font-bold" style={{ color: "var(--rs-text)" }}>
+                  {selectedSession.class_code} — {selectedSession.class_name}
+                </p>
+                <div className="mt-3 grid grid-cols-2 gap-2.5 text-xs">
+                  <div className="rounded-xl border p-3" style={{ backgroundColor: "var(--rs-surface-2)", borderColor: "var(--rs-border)" }}>
+                    <span style={{ color: "var(--rs-text-muted)" }}>Thời gian</span>
+                    <p className="mt-1 font-mono font-bold" style={{ color: "var(--rs-text)" }}>
+                      {formatDate(selectedSession.start_time)}
+                    </p>
+                    <p className="font-mono text-[11px]" style={{ color: "var(--rs-text-secondary)" }}>
+                      {formatTimeRange(selectedSession.start_time, selectedSession.end_time)}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border p-3" style={{ backgroundColor: "var(--rs-surface-2)", borderColor: "var(--rs-border)" }}>
+                    <span style={{ color: "var(--rs-text-muted)" }}>Phòng hiện tại</span>
+                    <p className="mt-1 font-mono text-base font-bold" style={{ color: "var(--rs-primary)" }}>
+                      {selectedSession.room_code}
+                    </p>
+                    <p className="text-[11px]" style={{ color: "var(--rs-text-secondary)" }}>
+                      {selectedSession.building}, {selectedSession.floor} ({selectedSession.capacity} chỗ)
+                    </p>
+                  </div>
+                </div>
+                <p className="mt-3 text-xs" style={{ color: "var(--rs-text-secondary)" }}>
+                  {selectedSession.campus_name}
+                </p>
+                {minLeadHours > 0 && (
+                  <p className="mt-3 rounded-xl border px-3 py-2 text-xs font-medium" style={{ backgroundColor: "var(--rs-cyan-soft)", borderColor: "var(--rs-border)", color: "var(--rs-cyan)" }}>
+                    Lưu ý chính sách (US-05): chỉ gửi được cho buổi chưa diễn ra và trước giờ học tối thiểu{" "}
+                    <strong>{minLeadHours} giờ</strong>.
+                  </p>
+                )}
+              </div>
+
+              <div
+                className="rounded-2xl border p-5"
+                style={{ backgroundColor: "var(--rs-surface)", borderColor: "var(--rs-border)" }}
+              >
+                <label
+                  htmlFor="req-count"
+                  className="mb-2 block text-xs font-semibold uppercase tracking-wide"
+                  style={{ color: "var(--rs-text-secondary)" }}
+                >
+                  Sĩ số dự kiến <span style={{ color: "var(--rs-rose)" }}>*</span>
+                </label>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => stepCount(studentCount, -5, setStudentCount)}
+                    aria-label="Giảm 5"
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border"
+                    style={{ backgroundColor: "var(--rs-surface-2)", borderColor: "var(--rs-border)", color: "var(--rs-text)" }}
+                  >
+                    <Minus className="h-4 w-4" />
+                  </button>
+                  <div className="relative flex-1">
+                    <Users className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2" style={{ color: "var(--rs-text-muted)" }} />
+                    <input
+                      id="req-count"
+                      type="text"
+                      inputMode="numeric"
+                      required
+                      value={studentCount}
+                      onChange={(e) => setStudentCount(e.target.value)}
+                      className="rs-input min-h-11 w-full rounded-xl py-2 pl-10 pr-3 text-center font-mono text-base font-bold"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => stepCount(studentCount, 5, setStudentCount)}
+                    aria-label="Tăng 5"
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border"
+                    style={{ backgroundColor: "var(--rs-surface-2)", borderColor: "var(--rs-border)", color: "var(--rs-text)" }}
+                  >
+                    <Plus className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Right column: Reason + Equipment + Errors */}
+            <div className="space-y-5 lg:col-span-7">
+              <div
+                className="rounded-2xl border p-5"
+                style={{ backgroundColor: "var(--rs-surface)", borderColor: "var(--rs-border)" }}
+              >
+                <label
+                  htmlFor="req-reason"
+                  className="mb-2 block text-xs font-semibold uppercase tracking-wide"
+                  style={{ color: "var(--rs-text-secondary)" }}
+                >
+                  Lý do đổi phòng <span style={{ color: "var(--rs-rose)" }}>*</span>
+                </label>
+                <textarea
+                  id="req-reason"
+                  required
+                  minLength={5}
+                  rows={5}
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                  placeholder="Ví dụ: Lớp tăng sĩ số lên 40 sinh viên, phòng hiện tại chỉ có 35 chỗ"
+                  className="rs-input w-full rounded-xl p-3.5 text-sm"
+                />
+              </div>
+
+              <fieldset
+                className="space-y-3 rounded-2xl border p-5"
+                style={{ backgroundColor: "var(--rs-surface)", borderColor: "var(--rs-border)" }}
+              >
+                <legend className="px-1 text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--rs-text-secondary)" }}>
+                  Nhu cầu thiết bị bắt buộc
+                </legend>
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                  {FEATURE_OPTIONS.map((opt) => {
+                    const checked = features.includes(opt.code);
+                    return (
+                      <button
+                        key={opt.code}
+                        type="button"
+                        onClick={() => toggleFeature(opt.code, features, setFeatures)}
+                        aria-pressed={checked}
+                        className="flex min-h-11 items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-all"
+                        style={{
+                          backgroundColor: checked ? "var(--rs-primary-soft)" : "var(--rs-surface-2)",
+                          borderColor: checked ? "var(--rs-primary-border)" : "var(--rs-border)",
+                          color: checked ? "var(--rs-primary)" : "var(--rs-text-secondary)",
+                        }}
+                      >
+                        {checked && <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />}
+                        <span className="truncate">{opt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </fieldset>
+
+              {formError && (
+                <div
+                  role="alert"
+                  aria-live="polite"
+                  className="rounded-xl border px-4 py-3 text-sm font-medium"
+                  style={{
+                    backgroundColor: "var(--rs-rose-soft)",
+                    borderColor: "var(--rs-rose-border)",
+                    color: "var(--rs-rose)",
+                  }}
+                >
+                  {formError}
+                </div>
               )}
             </div>
-
-            <div>
-              <label
-                htmlFor="req-reason"
-                className="mb-1.5 block text-xs font-semibold uppercase tracking-wide"
-                style={{ color: "var(--rs-text-secondary)" }}
-              >
-                Lý do đổi phòng <span style={{ color: "var(--rs-rose)" }}>*</span>
-              </label>
-              <textarea
-                id="req-reason"
-                required
-                minLength={5}
-                rows={4}
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-                placeholder="Ví dụ: Lớp tăng sĩ số lên 40 sinh viên, phòng hiện tại chỉ có 35 chỗ"
-                className="rs-input w-full rounded-xl p-3 text-sm"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="req-count"
-                className="mb-1.5 block text-xs font-semibold uppercase tracking-wide"
-                style={{ color: "var(--rs-text-secondary)" }}
-              >
-                Sĩ số dự kiến <span style={{ color: "var(--rs-rose)" }}>*</span>
-              </label>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => stepCount(studentCount, -5, setStudentCount)}
-                  aria-label="Giảm 5"
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border"
-                  style={{ backgroundColor: "var(--rs-surface-2)", borderColor: "var(--rs-border)", color: "var(--rs-text)" }}
-                >
-                  <Minus className="h-4 w-4" />
-                </button>
-                <div className="relative flex-1">
-                  <Users className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2" style={{ color: "var(--rs-text-muted)" }} />
-                  <input
-                    id="req-count"
-                    type="text"
-                    inputMode="numeric"
-                    required
-                    value={studentCount}
-                    onChange={(e) => setStudentCount(e.target.value)}
-                    className="rs-input min-h-11 w-full rounded-xl py-2 pl-10 pr-3 text-center font-mono text-base font-bold"
-                  />
-                </div>
-                <button
-                  type="button"
-                  onClick={() => stepCount(studentCount, 5, setStudentCount)}
-                  aria-label="Tăng 5"
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border"
-                  style={{ backgroundColor: "var(--rs-surface-2)", borderColor: "var(--rs-border)", color: "var(--rs-text)" }}
-                >
-                  <Plus className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
-
-            <fieldset className="space-y-2.5">
-              <legend className="text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--rs-text-secondary)" }}>
-                Nhu cầu thiết bị bắt buộc
-              </legend>
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                {FEATURE_OPTIONS.map((opt) => {
-                  const checked = features.includes(opt.code);
-                  return (
-                    <button
-                      key={opt.code}
-                      type="button"
-                      onClick={() => toggleFeature(opt.code, features, setFeatures)}
-                      aria-pressed={checked}
-                      className="flex min-h-10 items-center justify-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-semibold transition-all"
-                      style={{
-                        backgroundColor: checked ? "var(--rs-primary-soft)" : "var(--rs-surface-2)",
-                        borderColor: checked ? "var(--rs-primary-border)" : "var(--rs-border)",
-                        color: checked ? "var(--rs-primary)" : "var(--rs-text-secondary)",
-                      }}
-                    >
-                      {checked && <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />}
-                      <span className="truncate">{opt.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </fieldset>
-
-            {formError && (
-              <div
-                role="alert"
-                aria-live="polite"
-                className="rounded-xl border px-3.5 py-2.5 text-sm font-medium"
-                style={{
-                  backgroundColor: "var(--rs-rose-soft)",
-                  borderColor: "var(--rs-rose-border)",
-                  color: "var(--rs-rose)",
-                }}
-              >
-                {formError}
-              </div>
-            )}
           </form>
         )}
       </SlideOverDrawer>

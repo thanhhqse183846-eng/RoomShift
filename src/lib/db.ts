@@ -464,10 +464,11 @@ export function seedDatabase(db: DatabaseSync): void {
   const pwHash = hashPassword("RoomShift@2026");
   const existing = db.prepare("SELECT COUNT(*) as count FROM users").get() as { count: number };
   if (existing.count > 0) {
-    // Ensure Admin demo account exists on upgraded databases
+    // Ensure Admin demo account & enriched multi-subject courses exist on upgraded databases
     db.prepare(
       "INSERT OR IGNORE INTO users (id, name, email, password_hash, role) VALUES (?, ?, ?, ?, ?)"
     ).run("u-admin-1", "Quản Trị Hệ Thống", "admin1@roomshift.edu.vn", pwHash, "ADMIN");
+    seedAdditionalSubjects(db);
     return;
   }
 
@@ -560,6 +561,59 @@ export function seedDatabase(db: DatabaseSync): void {
       "/maps/a2-floor2.svg",
       "Từ sảnh Tòa A1 đi qua cầu nối sang Tòa A2, lên Tầng 2 phòng A2.202."
     );
+
+    db.exec("COMMIT");
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+
+  seedAdditionalSubjects(db);
+}
+
+/**
+ * Idempotently seeds additional multi-subject courses, student enrollments, and upcoming sessions
+ * so students & lecturers see a rich realistic schedule across multiple subjects.
+ * Uses only rooms r-102, r-202, r-c2-101 on future dates (2026-12-05..09) to stay conflict-free
+ * with core fixture dates (2026-12-02) and room-deactivation tests on r-101/r-201/r-302.
+ */
+function seedAdditionalSubjects(db: DatabaseSync): void {
+  const hasCoreData = db
+    .prepare("SELECT COUNT(*) as count FROM rooms WHERE id IN ('r-102', 'r-202', 'r-c2-101')")
+    .get() as { count: number };
+  if (hasCoreData.count < 3) return;
+
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const insertClass = db.prepare("INSERT OR IGNORE INTO classes (id, code, name) VALUES (?, ?, ?)");
+    insertClass.run("cls-3", "PRN222", "Lập trình .NET & Ứng dụng Web");
+    insertClass.run("cls-4", "SWD392", "Kiến trúc & Thiết kế Phần mềm");
+    insertClass.run("cls-5", "SWT301", "Kiểm thử Phần mềm (Software Testing)");
+    insertClass.run("cls-6", "PRM392", "Phát triển Ứng dụng Di động");
+
+    const insertEnroll = db.prepare(
+      "INSERT OR IGNORE INTO enrollments (id, class_id, student_id) VALUES (?, ?, ?)"
+    );
+    // student1 (SE1801) learns 5 subjects: SE1801, PRN222, SWD392, SWT301, PRM392
+    insertEnroll.run("enr-4", "cls-3", "u-stu-1");
+    insertEnroll.run("enr-5", "cls-4", "u-stu-1");
+    insertEnroll.run("enr-6", "cls-5", "u-stu-1");
+    insertEnroll.run("enr-7", "cls-6", "u-stu-1");
+    // student2 learns 3 subjects: SE1801, PRN222, SWD392
+    insertEnroll.run("enr-8", "cls-3", "u-stu-2");
+    insertEnroll.run("enr-9", "cls-4", "u-stu-2");
+    // student3 learns 3 subjects: SE1802, SWT301, PRM392 (remains excluded from cls-1)
+    insertEnroll.run("enr-10", "cls-5", "u-stu-3");
+    insertEnroll.run("enr-11", "cls-6", "u-stu-3");
+
+    const insertSession = db.prepare(
+      "INSERT OR IGNORE INTO sessions (id, class_id, lecturer_id, room_id, start_time, end_time, version) VALUES (?, ?, ?, ?, ?, ?, 1)"
+    );
+    insertSession.run("ses-5", "cls-3", "u-lec-1", "r-102", "2026-12-05T07:30:00+07:00", "2026-12-05T09:30:00+07:00");
+    insertSession.run("ses-6", "cls-4", "u-lec-2", "r-202", "2026-12-06T13:30:00+07:00", "2026-12-06T15:30:00+07:00");
+    insertSession.run("ses-7", "cls-5", "u-lec-1", "r-202", "2026-12-07T09:30:00+07:00", "2026-12-07T11:30:00+07:00");
+    insertSession.run("ses-8", "cls-6", "u-lec-2", "r-c2-101", "2026-12-08T07:30:00+07:00", "2026-12-08T09:30:00+07:00");
+    insertSession.run("ses-9", "cls-3", "u-lec-1", "r-102", "2026-12-09T13:30:00+07:00", "2026-12-09T15:30:00+07:00");
 
     db.exec("COMMIT");
   } catch (err) {

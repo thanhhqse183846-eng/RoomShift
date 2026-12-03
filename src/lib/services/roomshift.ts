@@ -514,6 +514,7 @@ export function listCoordinatorRequests(
        ORDER BY CASE cr.status WHEN 'PENDING' THEN 0 WHEN 'NEEDS_REVISION' THEN 1 ELSE 2 END,
                 julianday(s.start_time) ASC,
                 cr.created_at ASC,
+                cr.rowid ASC,
                 cr.id ASC`
     )
     .all(...params);
