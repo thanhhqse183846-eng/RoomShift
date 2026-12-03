@@ -137,7 +137,7 @@ export function initSchema(db: DatabaseSync): void {
       reason TEXT NOT NULL,
       student_count INTEGER NOT NULL CHECK (student_count > 0),
       required_features_json TEXT NOT NULL DEFAULT '[]',
-      status TEXT NOT NULL CHECK (status IN ('PENDING', 'NEEDS_REVISION', 'APPROVED', 'REJECTED', 'EXPIRED')),
+      status TEXT NOT NULL CHECK (status IN ('PENDING', 'NEEDS_REVISION', 'APPROVED', 'REJECTED', 'EXPIRED', 'CANCELLED')),
       claimed_by TEXT REFERENCES users(id),
       claimed_at TEXT,
       created_at TEXT NOT NULL,
@@ -346,11 +346,14 @@ function migrateExistingSchema(db: DatabaseSync): void {
     }
   }
 
-  // Upgrade change_requests table CHECK constraint if existing DB lacks 'REJECTED' or 'EXPIRED'
+  // Upgrade status constraints while preserving claims, child records and custom indexes.
   const crSqlRow = db
     .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'change_requests'")
     .get() as { sql?: string } | undefined;
-  if (crSqlRow?.sql && (!crSqlRow.sql.includes("'REJECTED'") || !crSqlRow.sql.includes("'EXPIRED'"))) {
+  if (crSqlRow?.sql && ["'REJECTED'", "'EXPIRED'", "'CANCELLED'"].some((status) => !crSqlRow.sql!.includes(status))) {
+    const dependents = db.prepare(
+      "SELECT sql FROM sqlite_master WHERE tbl_name = 'change_requests' AND type IN ('index', 'trigger') AND sql IS NOT NULL"
+    ).all() as Array<{ sql: string }>;
     db.exec("PRAGMA foreign_keys = OFF");
     db.exec("BEGIN IMMEDIATE");
     try {
@@ -362,16 +365,19 @@ function migrateExistingSchema(db: DatabaseSync): void {
           reason TEXT NOT NULL,
           student_count INTEGER NOT NULL CHECK (student_count > 0),
           required_features_json TEXT NOT NULL DEFAULT '[]',
-          status TEXT NOT NULL CHECK (status IN ('PENDING', 'NEEDS_REVISION', 'APPROVED', 'REJECTED', 'EXPIRED')),
+          status TEXT NOT NULL CHECK (status IN ('PENDING', 'NEEDS_REVISION', 'APPROVED', 'REJECTED', 'EXPIRED', 'CANCELLED')),
+          claimed_by TEXT REFERENCES users(id),
+          claimed_at TEXT,
           created_at TEXT NOT NULL,
           updated_at TEXT NOT NULL,
           version INTEGER NOT NULL DEFAULT 1
         );
-        INSERT INTO change_requests_new (id, session_id, requester_id, reason, student_count, required_features_json, status, created_at, updated_at, version)
-        SELECT id, session_id, requester_id, reason, student_count, required_features_json, status, created_at, updated_at, version FROM change_requests;
+        INSERT INTO change_requests_new (rowid, id, session_id, requester_id, reason, student_count, required_features_json, status, claimed_by, claimed_at, created_at, updated_at, version)
+        SELECT rowid, id, session_id, requester_id, reason, student_count, required_features_json, status, claimed_by, claimed_at, created_at, updated_at, version FROM change_requests;
         DROP TABLE change_requests;
         ALTER TABLE change_requests_new RENAME TO change_requests;
       `);
+      for (const { sql } of dependents) db.exec(sql);
       db.exec("COMMIT");
     } catch (err) {
       db.exec("ROLLBACK");
@@ -489,13 +495,20 @@ export function seedDatabase(db: DatabaseSync): void {
     const insertSession = db.prepare(
       "INSERT INTO sessions (id, class_id, lecturer_id, room_id, start_time, end_time, version) VALUES (?, ?, ?, ?, ?, ?, 1)"
     );
-    // Use fixed ISO dates for predictable filtering & testing
-    insertSession.run("ses-1", "cls-1", "u-lec-1", "r-101", "2026-12-02T07:30:00+07:00", "2026-12-02T09:30:00+07:00");
-    insertSession.run("ses-2", "cls-2", "u-lec-2", "r-102", "2026-12-02T07:30:00+07:00", "2026-12-02T09:30:00+07:00");
+    // Fresh demos remain usable within the submission policy. Existing schedules are untouched.
+    const dayMs = 86_400_000;
+    let demoDayMs = Date.now() + 7 * 3_600_000 + dayMs;
+    let demoDate = new Date(demoDayMs).toISOString().slice(0, 10);
+    if (Date.parse(`${demoDate}T07:30:00+07:00`) - Date.now() < 12 * 3_600_000) {
+      demoDayMs += dayMs;
+      demoDate = new Date(demoDayMs).toISOString().slice(0, 10);
+    }
+    insertSession.run("ses-1", "cls-1", "u-lec-1", "r-101", `${demoDate}T07:30:00+07:00`, `${demoDate}T09:30:00+07:00`);
+    insertSession.run("ses-2", "cls-2", "u-lec-2", "r-102", `${demoDate}T07:30:00+07:00`, `${demoDate}T09:30:00+07:00`);
     // Adjacent back-to-back session in r-201 (09:30 - 11:30) -> NOT overlapping with 07:30 - 09:30!
-    insertSession.run("ses-3", "cls-1", "u-lec-1", "r-201", "2026-12-02T09:30:00+07:00", "2026-12-02T11:30:00+07:00");
+    insertSession.run("ses-3", "cls-1", "u-lec-1", "r-201", `${demoDate}T09:30:00+07:00`, `${demoDate}T11:30:00+07:00`);
     // Session occupying r-202 during 08:00 - 10:00 -> overlaps with 07:30 - 09:30
-    insertSession.run("ses-4", "cls-2", "u-lec-2", "r-202", "2026-12-02T08:00:00+07:00", "2026-12-02T10:00:00+07:00");
+    insertSession.run("ses-4", "cls-2", "u-lec-2", "r-202", `${demoDate}T08:00:00+07:00`, `${demoDate}T10:00:00+07:00`);
 
     const insertMap = db.prepare(
       "INSERT INTO map_assets (id, campus_id, building, floor, svg_or_image_url, directions_text) VALUES (?, ?, ?, ?, ?, ?)"

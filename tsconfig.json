@@ -20,5 +20,5 @@
     }
   },
   "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts"],
-  "exclude": ["node_modules", "open-sdlc-skills"]
+  "exclude": ["node_modules", "open-sdlc-skills", "RoomShift-FE", "RoomShift-BE"]
 }

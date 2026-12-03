@@ -23,7 +23,7 @@ export async function POST(req: Request) {
     const body = await req.json();
     const input = CreateChangeRequestSchema.parse(body);
     const created = createChangeRequest(getDb(), auth.user.id, input, {
-      referenceNowIso: input.referenceNowIso ?? new Date().toISOString(),
+      referenceNowIso: new Date().toISOString(),
     });
     return NextResponse.json({ request: created }, { status: 201 });
   } catch (err) {

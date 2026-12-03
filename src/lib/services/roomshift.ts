@@ -116,27 +116,26 @@ export function createChangeRequest(
     throw new DomainError(403, "Bạn chỉ được tạo yêu cầu cho buổi học được phân công", "FORBIDDEN");
   }
 
-  // US-05 (POLICY-05): Block past sessions & enforce minimum lead time before session start
-  if (options?.referenceNowIso) {
-    const refMs = Date.parse(options.referenceNowIso);
-    const startMs = Date.parse(session.start_time);
-    if (!Number.isNaN(refMs) && !Number.isNaN(startMs)) {
-      if (startMs <= refMs) {
-        throw new DomainError(
-          409,
-          "Buổi học đã diễn ra hoặc đã bắt đầu, không thể tạo yêu cầu đổi phòng",
-          "SESSION_ALREADY_STARTED"
-        );
-      }
-      const minLeadHours = getMinLeadHours(db);
-      if (minLeadHours > 0 && startMs - refMs < minLeadHours * 3_600_000) {
-        throw new DomainError(
-          409,
-          `Yêu cầu đổi phòng phải gửi trước giờ học tối thiểu ${minLeadHours} giờ`,
-          "LEAD_TIME_NOT_MET"
-        );
-      }
-    }
+  // Only trusted callers may inject a clock; HTTP always supplies server time.
+  const refMs = Date.parse(options?.referenceNowIso ?? nowIso());
+  const startMs = Date.parse(session.start_time);
+  if (!Number.isFinite(refMs) || !Number.isFinite(startMs)) {
+    throw new DomainError(400, "Thời gian không hợp lệ", "INVALID_TIME");
+  }
+  if (startMs <= refMs) {
+    throw new DomainError(
+      409,
+      "Buổi học đã diễn ra hoặc đã bắt đầu, không thể tạo yêu cầu đổi phòng",
+      "SESSION_ALREADY_STARTED"
+    );
+  }
+  const minLeadHours = getMinLeadHours(db);
+  if (minLeadHours > 0 && startMs - refMs < minLeadHours * 3_600_000) {
+    throw new DomainError(
+      409,
+      `Yêu cầu đổi phòng phải gửi trước giờ học tối thiểu ${minLeadHours} giờ`,
+      "LEAD_TIME_NOT_MET"
+    );
   }
 
   const reqId = uid("req");
@@ -284,7 +283,7 @@ export function getRequestDetail(
        FROM request_events re
        JOIN users u ON u.id = re.actor_id
        WHERE re.request_id = ?
-       ORDER BY re.created_at ASC`
+       ORDER BY re.created_at ASC, re.rowid ASC`
     )
     .all(requestId);
 
@@ -317,35 +316,37 @@ export function resubmitChangeRequest(
   requestId: string,
   input: { reason: string; studentCount: number; requiredFeatures: string[] }
 ) {
-  const existing = db
-    .prepare(
-      `SELECT cr.id, cr.requester_id, cr.status, c.code as class_code, u.name as lecturer_name
-       FROM change_requests cr
-       JOIN sessions s ON s.id = cr.session_id
-       JOIN classes c ON c.id = s.class_id
-       JOIN users u ON u.id = cr.requester_id
-       WHERE cr.id = ?`
-    )
-    .get(requestId) as
-    | { id: string; requester_id: string; status: string; class_code: string; lecturer_name: string }
-    | undefined;
-
-  if (!existing) {
-    throw new DomainError(404, "Không tìm thấy yêu cầu", "REQUEST_NOT_FOUND");
-  }
-  if (existing.requester_id !== lecturerId) {
-    throw new DomainError(403, "Không có quyền chỉnh sửa yêu cầu này", "FORBIDDEN");
-  }
-  if (existing.status === "APPROVED") {
-    throw new DomainError(409, "Yêu cầu đã duyệt không được phép chỉnh sửa", "ALREADY_APPROVED");
-  }
-  if (existing.status !== "NEEDS_REVISION") {
-    throw new DomainError(409, "Chỉ được bổ sung khi yêu cầu ở trạng thái NEEDS_REVISION", "INVALID_STATUS");
-  }
-
   const ts = nowIso();
   db.exec("BEGIN IMMEDIATE");
   try {
+    const existing = db
+      .prepare(
+        `SELECT cr.id, cr.requester_id, cr.status, cr.claimed_by, s.start_time, c.code as class_code, u.name as lecturer_name
+         FROM change_requests cr
+         JOIN sessions s ON s.id = cr.session_id
+         JOIN classes c ON c.id = s.class_id
+         JOIN users u ON u.id = cr.requester_id
+         WHERE cr.id = ?`
+      )
+      .get(requestId) as
+      | { id: string; requester_id: string; status: string; claimed_by: string | null; start_time: string; class_code: string; lecturer_name: string }
+      | undefined;
+
+    if (!existing) {
+      throw new DomainError(404, "Không tìm thấy yêu cầu", "REQUEST_NOT_FOUND");
+    }
+    if (existing.requester_id !== lecturerId) {
+      throw new DomainError(403, "Không có quyền chỉnh sửa yêu cầu này", "FORBIDDEN");
+    }
+    if (existing.status === "APPROVED") {
+      throw new DomainError(409, "Yêu cầu đã duyệt không được phép chỉnh sửa", "ALREADY_APPROVED");
+    }
+    if (existing.status !== "NEEDS_REVISION") {
+      throw new DomainError(409, "Chỉ được bổ sung khi yêu cầu ở trạng thái NEEDS_REVISION", "INVALID_STATUS");
+    }
+    if (Date.parse(existing.start_time) <= Date.parse(ts)) {
+      throw new DomainError(409, "Buổi học đã bắt đầu, không thể gửi lại yêu cầu", "SESSION_ALREADY_STARTED");
+    }
     db.prepare(
       `UPDATE change_requests
        SET reason = ?, student_count = ?, required_features_json = ?, status = 'PENDING', updated_at = ?, version = version + 1
@@ -356,8 +357,7 @@ export function resubmitChangeRequest(
       "INSERT INTO request_events (id, request_id, actor_id, action, comment, created_at) VALUES (?, ?, ?, 'RESUBMITTED', ?, ?)"
     ).run(uid("evt"), requestId, lecturerId, input.reason, ts);
 
-    // US-19: Notify all coordinators when a lecturer resubmits a request
-    const coordIds = getAllCoordinatorIds(db);
+    const coordIds = existing.claimed_by ? [existing.claimed_by] : getAllCoordinatorIds(db);
     insertUserNotifications(db, coordIds, {
       requestId,
       eventType: "REQUEST_RESUBMITTED",
@@ -372,6 +372,41 @@ export function resubmitChangeRequest(
     throw err;
   }
 
+  return getRequestDetail(db, requestId, { id: lecturerId, role: "LECTURER" });
+}
+
+export function withdrawChangeRequest(db: DatabaseSync, lecturerId: string, requestId: string) {
+  const ts = nowIso();
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const existing = db.prepare(
+      `SELECT cr.requester_id, cr.status, cr.claimed_by, c.code as class_code
+       FROM change_requests cr JOIN sessions s ON s.id = cr.session_id
+       JOIN classes c ON c.id = s.class_id WHERE cr.id = ?`
+    ).get(requestId) as { requester_id: string; status: string; claimed_by: string | null; class_code: string } | undefined;
+    if (!existing) throw new DomainError(404, "Không tìm thấy yêu cầu", "REQUEST_NOT_FOUND");
+    if (existing.requester_id !== lecturerId) throw new DomainError(403, "Không có quyền rút yêu cầu này", "FORBIDDEN");
+    if (!["PENDING", "NEEDS_REVISION"].includes(existing.status)) {
+      throw new DomainError(409, "Chỉ được rút yêu cầu đang chờ hoặc cần bổ sung", "INVALID_STATUS");
+    }
+    db.prepare(
+      "UPDATE change_requests SET status = 'CANCELLED', claimed_by = NULL, claimed_at = NULL, updated_at = ?, version = version + 1 WHERE id = ?"
+    ).run(ts, requestId);
+    db.prepare(
+      "INSERT INTO request_events (id, request_id, actor_id, action, comment, created_at) VALUES (?, ?, ?, 'WITHDRAWN', ?, ?)"
+    ).run(uid("evt"), requestId, lecturerId, `${existing.status} → CANCELLED: Giảng viên rút yêu cầu`, ts);
+    db.prepare(
+      "INSERT INTO audit_logs (id, actor_id, action, target_type, target_id, detail_json, created_at) VALUES (?, ?, 'REQUEST_WITHDRAWN', 'CHANGE_REQUEST', ?, ?, ?)"
+    ).run(uid("audit"), lecturerId, requestId, JSON.stringify({ fromStatus: existing.status, toStatus: "CANCELLED" }), ts);
+    if (existing.claimed_by) insertUserNotifications(db, [existing.claimed_by], {
+      requestId, eventType: "REQUEST_WITHDRAWN", title: `[${existing.class_code}] Giảng viên đã rút yêu cầu`,
+      message: "Yêu cầu đã được rút; lịch học và phòng hiện tại được giữ nguyên.", createdAt: ts,
+    });
+    db.exec("COMMIT");
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
   return getRequestDetail(db, requestId, { id: lecturerId, role: "LECTURER" });
 }
 
@@ -414,6 +449,7 @@ export function listCoordinatorRequests(
        ORDER BY CASE cr.status WHEN 'PENDING' THEN 0 WHEN 'NEEDS_REVISION' THEN 1 ELSE 2 END,
                 julianday(s.start_time) ASC,
                 cr.created_at ASC,
+                cr.rowid ASC,
                 cr.id ASC`
     )
     .all(...params);
@@ -1697,7 +1733,7 @@ export function getMinLeadHours(db: DatabaseSync): number {
     .all() as Array<{ key: string; value: string; value_json: string | null }>;
 
   const preferred = rows.find((r) => r.key === "minLeadHours") ?? rows[0];
-  if (!preferred) return 2;
+  if (!preferred) return 12;
 
   const raw = preferred.value_json ?? preferred.value;
   try {
@@ -1709,7 +1745,7 @@ export function getMinLeadHours(db: DatabaseSync): number {
     const n = Number(raw);
     if (Number.isFinite(n) && n >= 0) return n;
   }
-  return 2;
+  return 12;
 }
 
 export function getSystemSettings(db: DatabaseSync): { allowReject: boolean; minLeadHours: number } {

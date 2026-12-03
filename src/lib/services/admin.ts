@@ -1734,7 +1734,7 @@ export interface UpdateSystemSettingsInput {
 
 const DEFAULT_SYSTEM_SETTINGS: SystemSettings = {
   allowReject: false,
-  minLeadHours: 2,
+  minLeadHours: 12,
   rankingWeights: {
     capacityFit: 50,
     sameBuilding: 30,

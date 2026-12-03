@@ -89,6 +89,7 @@ const ACTION_LABELS: Record<string, string> = {
   REASSIGNED: "Điều phối đổi lại phòng sau duyệt",
   REJECTED: "Từ chối yêu cầu",
   EXPIRED: "Hệ thống tự động hết hạn",
+  WITHDRAWN: "Giảng viên rút yêu cầu",
 };
 
 export function LecturerDashboard({
@@ -108,7 +109,7 @@ export function LecturerDashboard({
 
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [dateFilter, setDateFilter] = useState<string>("");
-  const [minLeadHours, setMinLeadHours] = useState<number>(2);
+  const [minLeadHours, setMinLeadHours] = useState<number>(12);
 
   const [selectedSession, setSelectedSession] = useState<LecturerSession | null>(null);
   const [reason, setReason] = useState("");
@@ -139,7 +140,7 @@ export function LecturerDashboard({
       const sesData = await sesRes.json();
       const reqData = await reqRes.json();
       const ntfData = ntfRes.ok ? await ntfRes.json() : { notifications: [] };
-      const setData = setRes.ok ? await setRes.json() : { settings: { minLeadHours: 2 } };
+      const setData = setRes.ok ? await setRes.json() : { settings: { minLeadHours: 12 } };
       setSessions(sesData.sessions ?? []);
       setRequests(reqData.requests ?? []);
       setNotifications(ntfData.notifications ?? []);
@@ -174,7 +175,8 @@ export function LecturerDashboard({
     const approved = requests.filter((r) => r.status === "APPROVED").length;
     const rejected = requests.filter((r) => r.status === "REJECTED").length;
     const expired = requests.filter((r) => r.status === "EXPIRED").length;
-    return { totalSessions: sessions.length, pending, revision, approved, rejected, expired };
+    const cancelled = requests.filter((r) => r.status === "CANCELLED").length;
+    return { totalSessions: sessions.length, pending, revision, approved, rejected, expired, cancelled };
   }, [sessions, requests]);
 
   const visibleSessions = useMemo(() => {
@@ -242,13 +244,15 @@ export function LecturerDashboard({
     setDetailLoading(true);
     try {
       const res = await fetch(`/api/lecturer/requests/${id}`);
-      if (!res.ok) return;
+      if (!res.ok) throw new Error("Không thể tải chi tiết yêu cầu. Vui lòng thử lại.");
       const data = await res.json();
       const d: RequestDetail = data.request;
       setDetail(d);
       setRevReason(d.reason);
       setRevCount(String(d.student_count));
       setRevFeatures(d.requiredFeatures);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Lỗi tải chi tiết yêu cầu");
     } finally {
       setDetailLoading(false);
     }
@@ -287,6 +291,27 @@ export function LecturerDashboard({
   async function handleMarkNotificationRead(id: string) {
     const res = await fetch(`/api/notifications/${id}/read`, { method: "PATCH" });
     if (res.ok) await loadData();
+  }
+
+  async function handleWithdraw() {
+    if (!detail || !window.confirm("Rút yêu cầu đổi phòng này? Lịch học và phòng hiện tại được giữ nguyên.")) return;
+    setSubmitting(true);
+    setFormError(null);
+    try {
+      const res = await fetch(`/api/lecturer/requests/${detail.id}/withdraw`, { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) {
+        setFormError(data.error ?? "Không thể rút yêu cầu. Vui lòng tải lại trạng thái.");
+        return;
+      }
+      setDetail(data.request);
+      setToast("Đã rút yêu cầu. Lịch học được giữ nguyên.");
+      await loadData();
+    } catch {
+      setFormError("Lỗi kết nối khi rút yêu cầu. Vui lòng thử lại.");
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   async function handleMarkAllRead() {
@@ -512,14 +537,15 @@ export function LecturerDashboard({
                         <button
                           type="button"
                           onClick={() => openCreateDrawer(ses)}
-                          className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold text-white transition-all hover:brightness-110"
+                          disabled={Date.parse(ses.start_time) - Date.now() < minLeadHours * 3_600_000 || Date.parse(ses.start_time) <= Date.now()}
+                          className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold text-white transition-all hover:brightness-110 disabled:opacity-50"
                           style={{
                             backgroundColor: "var(--rs-primary)",
                             boxShadow: "var(--rs-primary-glow)",
                           }}
                         >
                           <Plus className="h-4 w-4" aria-hidden="true" />
-                          <span>Gửi yêu cầu đổi phòng</span>
+                          <span>{Date.parse(ses.start_time) - Date.now() < minLeadHours * 3_600_000 || Date.parse(ses.start_time) <= Date.now() ? `Đã qua hạn gửi (${minLeadHours} giờ trước buổi học)` : "Gửi yêu cầu đổi phòng"}</span>
                         </button>
                       )}
                     </div>
@@ -551,6 +577,7 @@ export function LecturerDashboard({
                   { id: "APPROVED", label: `Đã duyệt (${stats.approved})` },
                   { id: "REJECTED", label: `Từ chối (${stats.rejected})` },
                   { id: "EXPIRED", label: `Hết hạn (${stats.expired})` },
+                  { id: "CANCELLED", label: `Đã rút (${stats.cancelled})` },
                 ].map((tab) => {
                   const active = statusFilter === tab.id;
                   return (
@@ -913,7 +940,14 @@ export function LecturerDashboard({
         size="lg"
         footer={
           detail && (
-            <div className="flex items-center justify-end gap-2.5">
+            <div className="flex flex-wrap items-center justify-end gap-2.5">
+              {(detail.status === "PENDING" || detail.status === "NEEDS_REVISION") && (
+                <button type="button" disabled={submitting} onClick={() => void handleWithdraw()}
+                  className="min-h-11 rounded-xl border px-4 py-2 text-sm font-semibold disabled:opacity-50"
+                  style={{ color: "var(--rs-rose)", borderColor: "var(--rs-rose-border)" }}>
+                  {submitting ? "Đang xử lý..." : "Rút yêu cầu"}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setDetail(null)}
@@ -949,6 +983,9 @@ export function LecturerDashboard({
           </div>
         ) : (
           <div className="space-y-5">
+            {formError && detail.status !== "NEEDS_REVISION" && (
+              <p role="alert" className="text-sm" style={{ color: "var(--rs-rose)" }}>{formError}</p>
+            )}
             {detail.roomChange && (
               <div
                 className="rounded-2xl border p-4"
