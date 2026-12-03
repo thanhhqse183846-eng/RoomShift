@@ -378,6 +378,74 @@ export function resubmitChangeRequest(
   return getRequestDetail(db, requestId, { id: lecturerId, role: "LECTURER" });
 }
 
+export function cancelChangeRequest(
+  db: DatabaseSync,
+  requestId: string,
+  lecturerId: string,
+  reason?: string
+): { id: string; status: "CANCELLED" } {
+  const ts = nowIso();
+  const comment = reason?.trim() ?? "";
+
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const existing = db
+      .prepare(
+        `SELECT cr.id, cr.requester_id, cr.status, c.code as class_code, u.name as lecturer_name
+         FROM change_requests cr
+         JOIN sessions s ON s.id = cr.session_id
+         JOIN classes c ON c.id = s.class_id
+         JOIN users u ON u.id = cr.requester_id
+         WHERE cr.id = ?`
+      )
+      .get(requestId) as
+      | { id: string; requester_id: string; status: string; class_code: string; lecturer_name: string }
+      | undefined;
+
+    if (!existing) {
+      throw new DomainError(404, "Không tìm thấy yêu cầu", "REQUEST_NOT_FOUND");
+    }
+    if (existing.requester_id !== lecturerId) {
+      throw new DomainError(403, "Không có quyền hủy yêu cầu này", "FORBIDDEN");
+    }
+    if (existing.status !== "PENDING" && existing.status !== "NEEDS_REVISION") {
+      throw new DomainError(
+        409,
+        "Chỉ được hủy yêu cầu ở trạng thái PENDING hoặc NEEDS_REVISION",
+        "INVALID_STATUS"
+      );
+    }
+
+    db.prepare(
+      `UPDATE change_requests
+       SET status = 'CANCELLED', updated_at = ?, version = version + 1
+       WHERE id = ? AND status IN ('PENDING', 'NEEDS_REVISION')`
+    ).run(ts, requestId);
+
+    db.prepare(
+      "INSERT INTO request_events (id, request_id, actor_id, action, comment, created_at) VALUES (?, ?, ?, 'CANCELLED', ?, ?)"
+    ).run(uid("evt"), requestId, lecturerId, comment, ts);
+
+    const coordIds = getAllCoordinatorIds(db);
+    insertUserNotifications(db, coordIds, {
+      requestId,
+      eventType: "REQUEST_CANCELLED",
+      title: `[${existing.class_code}] Giảng viên đã hủy yêu cầu`,
+      message: comment
+        ? `${existing.lecturer_name} đã hủy yêu cầu đổi phòng lớp ${existing.class_code}. Lý do: ${comment}`
+        : `${existing.lecturer_name} đã hủy yêu cầu đổi phòng lớp ${existing.class_code}.`,
+      createdAt: ts,
+    });
+
+    db.exec("COMMIT");
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+
+  return { id: requestId, status: "CANCELLED" };
+}
+
 export function listCoordinatorRequests(
   db: DatabaseSync,
   filters: { date?: string; campusId?: string; status?: string }

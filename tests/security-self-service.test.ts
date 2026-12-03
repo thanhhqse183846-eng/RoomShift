@@ -2,14 +2,20 @@ import crypto from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { createDb, hashPassword, seedDatabase, verifyPassword } from "@/lib/db";
-import { ChangePasswordInputSchema } from "@/lib/schemas";
+import { CancelRequestSchema, ChangePasswordInputSchema } from "@/lib/schemas";
 import {
   checkLoginRateLimit,
   clearLoginFailures,
   recordLoginFailure,
 } from "@/lib/rate-limit";
 import { POST as loginPost } from "@/app/api/auth/login/route";
-import { authenticateUser, changeUserPassword, DomainError } from "@/lib/services/roomshift";
+import {
+  authenticateUser,
+  cancelChangeRequest,
+  changeUserPassword,
+  createChangeRequest,
+  DomainError,
+} from "@/lib/services/roomshift";
 
 function legacySha256(password: string): string {
   return crypto.createHash("sha256").update(`roomshift:${password}`).digest("hex");
@@ -350,5 +356,134 @@ describe("Task 3: login rate limiter", () => {
     // Different email from same IP is not blocked
     const otherEmailRes = await loginPost(makeLoginReq("student1@roomshift.edu.vn", "RoomShift@2026"));
     expect(otherEmailRes.status).toBe(200);
+  });
+});
+
+describe("Task 4: Lecturer self-cancel request", () => {
+  const openDbs: DatabaseSync[] = [];
+
+  function setupSeededDb(): DatabaseSync {
+    const db = createDb(":memory:");
+    seedDatabase(db);
+    openDbs.push(db);
+    return db;
+  }
+
+  afterEach(() => {
+    while (openDbs.length > 0) {
+      openDbs.pop()?.close();
+    }
+  });
+
+  it("cancels a PENDING request, notifies coordinators (REQUEST_CANCELLED), records event, and unlocks the session", () => {
+    const db = setupSeededDb();
+    const created = createChangeRequest(db, "u-lec-1", {
+      sessionId: "ses-1",
+      reason: "Cần đổi phòng có máy chiếu",
+      studentCount: 40,
+      requiredFeatures: ["PROJECTOR"],
+    });
+
+    const result = cancelChangeRequest(db, created.id, "u-lec-1", "Không cần đổi nữa");
+    expect(result).toEqual({ id: created.id, status: "CANCELLED" });
+
+    const row = db
+      .prepare("SELECT status, version FROM change_requests WHERE id = ?")
+      .get(created.id) as { status: string; version: number };
+    expect(row.status).toBe("CANCELLED");
+    expect(row.version).toBe(2);
+
+    const events = db
+      .prepare("SELECT action, actor_id, comment FROM request_events WHERE request_id = ? ORDER BY created_at ASC")
+      .all(created.id) as Array<{ action: string; actor_id: string; comment: string }>;
+    expect(events.some((e) => e.action === "CANCELLED" && e.actor_id === "u-lec-1" && e.comment === "Không cần đổi nữa")).toBe(true);
+
+    const coordNotifs = db
+      .prepare("SELECT user_id, event_type FROM user_notifications WHERE request_id = ? AND event_type = 'REQUEST_CANCELLED'")
+      .all(created.id) as Array<{ user_id: string; event_type: string }>;
+    expect(coordNotifs.map((n) => n.user_id).sort()).toEqual(["u-coord-1", "u-coord-2"]);
+
+    // Session is unlocked so lecturer can create a new request for ses-1
+    const recreated = createChangeRequest(db, "u-lec-1", {
+      sessionId: "ses-1",
+      reason: "Tạo lại yêu cầu mới sau khi hủy",
+      studentCount: 45,
+      requiredFeatures: [],
+    });
+    expect(recreated.status).toBe("PENDING");
+  });
+
+  it("cancels a NEEDS_REVISION request as well", () => {
+    const db = setupSeededDb();
+    const created = createChangeRequest(db, "u-lec-1", {
+      sessionId: "ses-3",
+      reason: "Cần phòng rộng hơn",
+      studentCount: 50,
+      requiredFeatures: [],
+    });
+    db.prepare("UPDATE change_requests SET status = 'NEEDS_REVISION' WHERE id = ?").run(created.id);
+
+    const result = cancelChangeRequest(db, created.id, "u-lec-1");
+    expect(result).toEqual({ id: created.id, status: "CANCELLED" });
+  });
+
+  it("rejects cancelling another lecturer's request (403) and non-open statuses (409) and missing (404)", () => {
+    const db = setupSeededDb();
+    const created = createChangeRequest(db, "u-lec-1", {
+      sessionId: "ses-1",
+      reason: "Đổi phòng học",
+      studentCount: 35,
+      requiredFeatures: [],
+    });
+
+    // Missing request -> 404
+    try {
+      cancelChangeRequest(db, "req-does-not-exist", "u-lec-1");
+      expect.unreachable("Expected DomainError 404");
+    } catch (err) {
+      expect(err).toBeInstanceOf(DomainError);
+      expect((err as DomainError).statusCode).toBe(404);
+    }
+
+    // Another lecturer -> 403
+    try {
+      cancelChangeRequest(db, created.id, "u-lec-2");
+      expect.unreachable("Expected DomainError 403");
+    } catch (err) {
+      expect(err).toBeInstanceOf(DomainError);
+      expect((err as DomainError).statusCode).toBe(403);
+    }
+
+    // Already CANCELLED -> 409
+    cancelChangeRequest(db, created.id, "u-lec-1");
+    try {
+      cancelChangeRequest(db, created.id, "u-lec-1");
+      expect.unreachable("Expected DomainError 409 for CANCELLED");
+    } catch (err) {
+      expect(err).toBeInstanceOf(DomainError);
+      expect((err as DomainError).statusCode).toBe(409);
+    }
+
+    // APPROVED -> 409
+    const approvedReq = createChangeRequest(db, "u-lec-1", {
+      sessionId: "ses-3",
+      reason: "Đổi phòng buổi 3",
+      studentCount: 35,
+      requiredFeatures: [],
+    });
+    db.prepare("UPDATE change_requests SET status = 'APPROVED' WHERE id = ?").run(approvedReq.id);
+    try {
+      cancelChangeRequest(db, approvedReq.id, "u-lec-1");
+      expect.unreachable("Expected DomainError 409 for APPROVED");
+    } catch (err) {
+      expect(err).toBeInstanceOf(DomainError);
+      expect((err as DomainError).statusCode).toBe(409);
+    }
+  });
+
+  it("CancelRequestSchema accepts optional reason", () => {
+    expect(CancelRequestSchema.safeParse({}).success).toBe(true);
+    expect(CancelRequestSchema.safeParse({ reason: "Thay đổi kế hoạch" }).success).toBe(true);
+    expect(CancelRequestSchema.safeParse({ reason: "a".repeat(501) }).success).toBe(false);
   });
 });

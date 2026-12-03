@@ -169,7 +169,7 @@ export function initSchema(db: DatabaseSync): void {
       reason TEXT NOT NULL,
       student_count INTEGER NOT NULL CHECK (student_count > 0),
       required_features_json TEXT NOT NULL DEFAULT '[]',
-      status TEXT NOT NULL CHECK (status IN ('PENDING', 'NEEDS_REVISION', 'APPROVED', 'REJECTED', 'EXPIRED')),
+      status TEXT NOT NULL CHECK (status IN ('PENDING', 'NEEDS_REVISION', 'APPROVED', 'REJECTED', 'EXPIRED', 'CANCELLED')),
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       version INTEGER NOT NULL DEFAULT 1
@@ -367,11 +367,16 @@ function migrateExistingSchema(db: DatabaseSync): void {
     }
   }
 
-  // Upgrade change_requests table CHECK constraint if existing DB lacks 'REJECTED' or 'EXPIRED'
+  // Upgrade change_requests table CHECK constraint if existing DB lacks 'REJECTED', 'EXPIRED', or 'CANCELLED'
   const crSqlRow = db
     .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'change_requests'")
     .get() as { sql?: string } | undefined;
-  if (crSqlRow?.sql && (!crSqlRow.sql.includes("'REJECTED'") || !crSqlRow.sql.includes("'EXPIRED'"))) {
+  if (
+    crSqlRow?.sql &&
+    (!crSqlRow.sql.includes("'REJECTED'") ||
+      !crSqlRow.sql.includes("'EXPIRED'") ||
+      !crSqlRow.sql.includes("'CANCELLED'"))
+  ) {
     db.exec("PRAGMA foreign_keys = OFF");
     db.exec("BEGIN IMMEDIATE");
     try {
@@ -383,7 +388,7 @@ function migrateExistingSchema(db: DatabaseSync): void {
           reason TEXT NOT NULL,
           student_count INTEGER NOT NULL CHECK (student_count > 0),
           required_features_json TEXT NOT NULL DEFAULT '[]',
-          status TEXT NOT NULL CHECK (status IN ('PENDING', 'NEEDS_REVISION', 'APPROVED', 'REJECTED', 'EXPIRED')),
+          status TEXT NOT NULL CHECK (status IN ('PENDING', 'NEEDS_REVISION', 'APPROVED', 'REJECTED', 'EXPIRED', 'CANCELLED')),
           created_at TEXT NOT NULL,
           updated_at TEXT NOT NULL,
           version INTEGER NOT NULL DEFAULT 1

@@ -53,6 +53,14 @@ const STATUS_MAP: Record<
     border: "var(--rs-border)",
     Icon: TimerOff,
   },
+  CANCELLED: {
+    label: "Đã hủy (CANCELLED)",
+    shortLabel: "Đã hủy",
+    color: "var(--rs-text-muted)",
+    bg: "var(--rs-surface-2)",
+    border: "var(--rs-border)",
+    Icon: XCircle,
+  },
 };
 
 export function StatusBadge({

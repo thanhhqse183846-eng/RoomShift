@@ -3,7 +3,7 @@ import { z } from "zod";
 export const RoleSchema = z.enum(["LECTURER", "COORDINATOR", "STUDENT", "ADMIN"]);
 export type Role = z.infer<typeof RoleSchema>;
 
-export const RequestStatusSchema = z.enum(["PENDING", "NEEDS_REVISION", "APPROVED", "REJECTED", "EXPIRED"]);
+export const RequestStatusSchema = z.enum(["PENDING", "NEEDS_REVISION", "APPROVED", "REJECTED", "EXPIRED", "CANCELLED"]);
 export type RequestStatus = z.infer<typeof RequestStatusSchema>;
 
 export const LoginInputSchema = z.object({
@@ -58,6 +58,10 @@ export const CoordinatorFilterSchema = z.object({
 
 export const RejectRequestSchema = z.object({
   reason: z.string().trim().min(3, "Vui lòng nhập lý do từ chối").max(500),
+});
+
+export const CancelRequestSchema = z.object({
+  reason: z.string().trim().max(500).optional(),
 });
 
 export const CampusInputSchema = z.object({

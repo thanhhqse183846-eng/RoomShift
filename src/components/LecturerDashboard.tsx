@@ -87,6 +87,7 @@ const ACTION_LABELS: Record<string, string> = {
   REASSIGNED: "Điều phối đổi lại phòng sau duyệt",
   REJECTED: "Từ chối yêu cầu",
   EXPIRED: "Hệ thống tự động hết hạn",
+  CANCELLED: "Giảng viên đã hủy yêu cầu",
 };
 
 export function LecturerDashboard({
@@ -116,6 +117,7 @@ export function LecturerDashboard({
 
   const [detail, setDetail] = useState<RequestDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [revReason, setRevReason] = useState("");
   const [revCount, setRevCount] = useState("40");
   const [revFeatures, setRevFeatures] = useState<string[]>([]);
@@ -166,7 +168,8 @@ export function LecturerDashboard({
     const approved = requests.filter((r) => r.status === "APPROVED").length;
     const rejected = requests.filter((r) => r.status === "REJECTED").length;
     const expired = requests.filter((r) => r.status === "EXPIRED").length;
-    return { totalSessions: sessions.length, pending, revision, approved, rejected, expired };
+    const cancelled = requests.filter((r) => r.status === "CANCELLED").length;
+    return { totalSessions: sessions.length, pending, revision, approved, rejected, expired, cancelled };
   }, [sessions, requests]);
 
   const visibleSessions = useMemo(() => {
@@ -273,6 +276,38 @@ export function LecturerDashboard({
       setFormError("Lỗi kết nối khi gửi lại yêu cầu");
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleCancelRequest(requestId: string) {
+    if (!window.confirm("Bạn có chắc muốn hủy yêu cầu đổi phòng này?")) return;
+    setCancellingId(requestId);
+    setError(null);
+    setFormError(null);
+    try {
+      const res = await fetch(`/api/lecturer/requests/${requestId}/cancel`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        const msg = data.error ?? "Không thể hủy yêu cầu";
+        setError(msg);
+        setFormError(msg);
+        return;
+      }
+      if (detail?.id === requestId) {
+        setDetail(null);
+      }
+      setToast("Đã hủy yêu cầu đổi phòng.");
+      await loadData();
+    } catch {
+      const msg = "Lỗi kết nối khi hủy yêu cầu";
+      setError(msg);
+      setFormError(msg);
+    } finally {
+      setCancellingId(null);
     }
   }
 
@@ -543,6 +578,7 @@ export function LecturerDashboard({
                   { id: "APPROVED", label: `Đã duyệt (${stats.approved})` },
                   { id: "REJECTED", label: `Từ chối (${stats.rejected})` },
                   { id: "EXPIRED", label: `Hết hạn (${stats.expired})` },
+                  { id: "CANCELLED", label: `Đã hủy (${stats.cancelled})` },
                 ].map((tab) => {
                   const active = statusFilter === tab.id;
                   return (
@@ -595,21 +631,38 @@ export function LecturerDashboard({
                       </p>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => void openDetailDrawer(req.id)}
-                      className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl border px-4 py-2 text-sm font-semibold transition-all hover:opacity-90"
-                      style={{
-                        backgroundColor:
-                          req.status === "NEEDS_REVISION" ? "var(--rs-rose-soft)" : "var(--rs-surface-2)",
-                        borderColor:
-                          req.status === "NEEDS_REVISION" ? "var(--rs-rose-border)" : "var(--rs-border)",
-                        color: req.status === "NEEDS_REVISION" ? "var(--rs-rose)" : "var(--rs-text)",
-                      }}
-                    >
-                      <span>{req.status === "NEEDS_REVISION" ? "Bổ sung ngay" : "Xem chi tiết"}</span>
-                      <ArrowRight className="h-4 w-4" />
-                    </button>
+                    <div className="flex shrink-0 flex-wrap items-center gap-2">
+                      {(req.status === "PENDING" || req.status === "NEEDS_REVISION") && (
+                        <button
+                          type="button"
+                          disabled={cancellingId === req.id}
+                          onClick={() => void handleCancelRequest(req.id)}
+                          className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-xl border px-3.5 py-2 text-sm font-semibold transition-all hover:opacity-90 disabled:opacity-60"
+                          style={{
+                            backgroundColor: "var(--rs-surface-2)",
+                            borderColor: "var(--rs-border)",
+                            color: "var(--rs-text-secondary)",
+                          }}
+                        >
+                          {cancellingId === req.id ? "Đang hủy..." : "Hủy yêu cầu"}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void openDetailDrawer(req.id)}
+                        className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl border px-4 py-2 text-sm font-semibold transition-all hover:opacity-90"
+                        style={{
+                          backgroundColor:
+                            req.status === "NEEDS_REVISION" ? "var(--rs-rose-soft)" : "var(--rs-surface-2)",
+                          borderColor:
+                            req.status === "NEEDS_REVISION" ? "var(--rs-rose-border)" : "var(--rs-border)",
+                          color: req.status === "NEEDS_REVISION" ? "var(--rs-rose)" : "var(--rs-text)",
+                        }}
+                      >
+                        <span>{req.status === "NEEDS_REVISION" ? "Bổ sung ngay" : "Xem chi tiết"}</span>
+                        <ArrowRight className="h-4 w-4" />
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -912,6 +965,21 @@ export function LecturerDashboard({
               >
                 Đóng
               </button>
+              {(detail.status === "PENDING" || detail.status === "NEEDS_REVISION") && (
+                <button
+                  type="button"
+                  disabled={cancellingId === detail.id}
+                  onClick={() => void handleCancelRequest(detail.id)}
+                  className="inline-flex min-h-11 items-center gap-2 rounded-xl border px-4 py-2 text-sm font-semibold transition-all hover:opacity-90 disabled:opacity-60"
+                  style={{
+                    backgroundColor: "var(--rs-rose-soft)",
+                    borderColor: "var(--rs-rose-border)",
+                    color: "var(--rs-rose)",
+                  }}
+                >
+                  <span>{cancellingId === detail.id ? "Đang hủy..." : "Hủy yêu cầu"}</span>
+                </button>
+              )}
               {detail.status === "NEEDS_REVISION" && (
                 <button
                   type="submit"
