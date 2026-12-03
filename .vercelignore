@@ -1,0 +1,17 @@
+RoomShift-FE/
+RoomShift-BE/
+open-sdlc-skills/
+.git/
+.agents/
+.codex/
+.aws/
+.worktrees/
+.superpowers/
+superpowers/
+.env*
+data/
+*.db
+*.db-*
+*.sqlite*
+test-results/
+playwright-report/

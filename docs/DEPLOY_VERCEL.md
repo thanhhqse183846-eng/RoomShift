@@ -1,5 +1,16 @@
 # Hướng dẫn Deploy RoomShift lên Vercel
 
+## Deployment đã xác minh — 2026-12-04
+
+- Production: https://roomshift-blond.vercel.app
+- Project: https://vercel.com/thanhhqse183846-eng/roomshift
+- Deployment: `dpl_3JZ1nB7BERNMjUkvzSQS9xWMH5ro`, trạng thái READY; deploy bằng Vercel CLI từ source commit `5352322`.
+- Biến `ROOMSHIFT_SESSION_SECRET` được tạo ngẫu nhiên và lưu dạng Sensitive cho Production; không ghi giá trị vào repo.
+- Smoke test production: trang chủ HTTP 200; đăng nhập Lecturer/Coordinator/Student/Admin và API theo vai trò đều HTTP 200; API chưa đăng nhập trả 401; cấu hình hạn gửi là 12 giờ.
+- Git Integration chưa kết nối được quyền repository. Hiện cần deploy bằng CLI; push GitHub chưa tự deploy.
+- Bản này dùng SQLite tạm trong `/tmp`, dữ liệu có thể reset khi instance khởi động lại. Chưa chuyển sang database bền vững.
+- `.vercelignore` loại repo FE/BE lồng nhau, tooling, dữ liệu cục bộ và các tệp môi trường khỏi upload.
+
 Repo đã được cấu hình sẵn để **bất kỳ thành viên nào** trong nhóm cũng có thể import và deploy trực tiếp lên tài khoản **Vercel** (kể cả gói **Hobby / Free**) mà không cần cấu hình phức tạp.
 
 ## Những gì đã được cấu hình sẵn trong repo
