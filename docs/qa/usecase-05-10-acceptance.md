@@ -35,6 +35,7 @@ Bổ sung ngày 2026-12-04 cho ứng dụng Next.js trong repo RoomShift: đồn
 
 | Lớp kiểm tra | Kết quả | Bằng chứng |
 |---|---|---|
+| Next.js toàn bộ suite, typecheck và build | 88 ca đạt; typecheck/build đạt | [CI RoomShift](https://github.com/thanhhqse183846-eng/RoomShift/actions/runs/47177692575), code head `2c59ccd` |
 | Backend H2, HTTP và build | 14 ca đạt; 1 smoke test Testcontainers tùy chọn được skip theo cấu hình cũ | [CI backend](https://github.com/thanhhqse183846-eng/RoomShift-BE/actions/runs/47119533266), head `e08e08f` |
 | PostgreSQL 16 thật | 12 ca workflow đạt, không skip | Cùng CI backend, job postgres-request-workflow |
 | Frontend typecheck, build và unit | Đạt build/typecheck; 11 unit test đạt | [CI frontend](https://github.com/thanhhqse183846-eng/RoomShift-FE/actions/runs/47119806603), head `05369af` |

@@ -75,5 +75,23 @@
     "project_status": "Done",
     "source_acceptance_checkboxes_checked": 15,
     "unrelated_project_metadata": "preserved"
+  },
+  "nextjs_compatibility": {
+    "repository": "thanhhqse183846-eng/RoomShift",
+    "pull_request": 49,
+    "pull_request_url": "https://github.com/thanhhqse183846-eng/RoomShift/pull/49",
+    "verified_on": "2026-12-04",
+    "code_head_sha": "2c59ccd6ebd86097e2f6e326dc5bc6f7f7dc96b7",
+    "ci_run_id": 47177692575,
+    "ci_url": "https://github.com/thanhhqse183846-eng/RoomShift/actions/runs/47177692575",
+    "ci_conclusion": "success",
+    "tests_passed": 88,
+    "typecheck": "success",
+    "build": "success",
+    "cancellation_endpoints_share_one_transaction": true,
+    "client_clock_is_not_trusted": true,
+    "sqlite_migration_preserves_claims_children_and_indexes": true,
+    "existing_schedule_rows_are_not_overwritten": true,
+    "later_documentation_commits_do_not_change_application_code": true
   }
 }
