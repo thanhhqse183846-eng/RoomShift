@@ -53,12 +53,12 @@ NOTES = {
     2: "POLICY-04: AC nguồn seed 3 vai trò; đề xuất thêm Admin để kiểm thử Epic 7. Chuẩn bị dữ liệu bảo trì từ sớm cho US-11/13.",
     3: "Kiểm tra ownership ở backend; thử lọc tại biên ngày/tuần và hiển thị phòng hiện hành.",
     4: "Chỉ dữ liệu lớp đã đăng ký; mở thông báo cũ hoặc tải lại vẫn trả phòng hiện hành.",
-    5: "POLICY-05: chờ chốt hạn tối thiểu và điều kiện tại đúng ngưỡng; cấu hình cần trước Sprint 1 dù UI US-27 ở Sprint 4. Tạo đồng thời không sinh 2 yêu cầu mở.",
+    5: "POLICY-05: người dùng chốt 12 tiếng, đúng ngưỡng được nhận; server kiểm tra REQUEST_MINIMUM_LEAD_HOURS (mặc định 12). Khóa dòng buổi học bảo vệ một yêu cầu mở khi tạo đồng thời.",
     6: "Nhật ký cần actor, thời điểm, chuyển trạng thái và lý do; ID US-06 trong nguồn mới không đồng nhất US-06 của SRS MVP cũ.",
-    7: "BLOCKED — POLICY-01: mâu thuẫn SRS 3.0 mục 5.1 không cho tự hủy. Giữ nguyên AC nguồn để review, chưa cho triển khai CANCELLED. Nếu chấp nhận thay đổi, còn cần chốt người nhận khi chưa có claim.",
+    7: "POLICY-01 cập nhật theo yêu cầu triển khai dòng 7–12: chủ yêu cầu được rút khi PENDING/NEEDS_REVISION, chuyển CANCELLED, giữ lịch và báo chủ claim nếu có. Chặn APPROVED; cập nhật này là quyết định triển khai, không phải sign-off mới của trường.",
     8: "POLICY-02: NEED_INFO trong nguồn được đối chiếu NEEDS_REVISION, chưa đổi enum/API. Phần thông báo điều phối là AC bắt buộc dù US-19 chỉ Should.",
     9: "Thứ tự khẩn dựa thời gian bắt đầu; cần phân xử ổn định khi cùng giờ. Phạm vi toàn trường theo baseline.",
-    10: "POLICY-07: cần chốt thời hạn claim, release và override. Hai người claim đồng thời chỉ một thành công; claim không thay thế khóa giao dịch duyệt.",
+    10: "POLICY-07: nhận/trả thủ công; khóa dòng yêu cầu bảo đảm một chủ claim. Chỉ chủ claim được duyệt, phản hồi hoặc release; người khác nhận 409. Claim không thay thế khóa phòng khi duyệt.",
     11: "SLA 'trả nhanh' chưa đo được: chờ chốt p95 và tập dữ liệu tải. Loại phòng cũ/khác cơ sở/không hoạt động/thiếu thiết bị/bảo trì/trùng lịch.",
     12: "POLICY-06: điều kiện bắt buộc trước; best-fit sức chứa rồi cùng tòa theo baseline. Cần thứ tự ổn định khi bằng điểm; lý do xếp hạng phải khớp dữ liệu.",
     13: "Kiểm tra đồng thời trên PostgreSQL thật; duyệt lặp không tạo lần đổi/thông báo trùng. Không đổi ngày, giờ, lớp, giảng viên. Phần báo GV cần phối hợp US-19. Đề xuất chia hạng mục kỹ thuật vì 13 SP; chưa đổi ước lượng nguồn.",
@@ -75,7 +75,7 @@ NOTES = {
     24: "Sửa lịch phải kiểm tra trùng phòng/giảng viên trong giao dịch; cần quy trình xử lý phòng đã đổi, cập nhật lịch sử và thông báo nếu ảnh hưởng lớp.",
     25: "POLICY-09: cần chốt nhập dòng hợp lệ hay atomic cả tệp. Giữ preview và commit tách biệt, lỗi theo dòng, kiểm tra lại dữ liệu khi commit, chống trùng cả dữ liệu và file lặp.",
     26: "Khóa tài khoản cần chốt tác động đến phiên đang tồn tại. Chỉ cấp quyền COORDINATOR theo cơ chế phân quyền đã định; ADMIN đơn thuần gọi API duyệt phải bị chặn.",
-    27: "POLICY-05/06: chưa có số phút hạn tối thiểu, không tự chốt trọng số mới. Cần cấu hình backend tối thiểu trước các US-05 và US-15.",
+    27: "POLICY-05/06: hạn tạo mới mặc định 12 tiếng đã được người dùng chốt; UI cấu hình và các công tắc khác thuộc US-27. Không tự chốt trọng số xếp hạng mới.",
     28: "Định nghĩa mẫu số/thời gian xử lý và phạm vi báo cáo theo quyền; CSV/Excel là yêu cầu nguồn, chưa xác nhận hỗ trợ cả hai định dạng trong code.",
     29: "Audit không ghi bí mật xác thực; chỉ Admin retry. Retry thông báo không tạo lần đổi phòng mới và không gửi trùng.",
 }
@@ -91,6 +91,12 @@ def main() -> None:
     raw = SOURCE.read_bytes()
     source_text = raw.decode("utf-8-sig")
     sha256 = hashlib.sha256(raw).hexdigest()
+    implementation_path = PRODUCT / "github/usecase-05-10-implementation.json"
+    implemented = set()
+    if implementation_path.exists():
+        implementation = json.loads(implementation_path.read_text(encoding="utf-8"))
+        if implementation.get("status") == "verified" and implementation.get("source_sha256") == sha256:
+            implemented = set(implementation["stories"])
     lines = source_text.splitlines()
     stories: list[dict] = []
     epic = None
@@ -122,8 +128,8 @@ def main() -> None:
                 "requirements": [f"FR-{value:02d}" for value in FRS[sid]],
                 "dependencies_proposed": [f"US-{value:02d}" for value in DEPENDENCIES[sid]],
                 "analysis_note": NOTES[sid], "p0_slice_proposed": P0_SLICES.get(sid),
-                "planning_status": "blocked-policy" if sid == 7 else "draft",
-                "verification_status": "Not run",
+                "planning_status": "implemented" if f"US-{sid:02d}" in implemented else "draft",
+                "verification_status": "CI verified — see usecase-05-10-implementation.json" if f"US-{sid:02d}" in implemented else "Not run",
                 "sync_key": f"roomshift:usecase-2:US-{sid:02d}",
             }
             stories.append(current)
@@ -141,14 +147,15 @@ def main() -> None:
         deps = ", ".join(story["dependencies_proposed"]) or "Không có phụ thuộc story"
         reqs = ", ".join(story["requirements"])
         marker = f"<!-- {story['sync_key']} -->"
-        ac = "\n".join(f"- [ ] {item}" for item in story["source_acceptance_criteria"])
+        checked = "x" if sid in implemented else " "
+        ac = "\n".join(f"- [{checked}] {item}" for item in story["source_acceptance_criteria"])
         source_link = f"https://github.com/{REPO}/blob/main/docs/product/sources/usecase_2.md#L{story['source_line']}"
         analysis_link = f"https://github.com/{REPO}/blob/main/{ANALYSIS}"
         story["github"] = {
             "title": f"[usecase_2][{sid}] {story['title']}",
             "labels_proposed": ["chore" if sid == "US-02" else "feature-request", "product"],
             "body": (
-                f"{marker}\n\n**Status:** draft; chưa có bằng chứng triển khai/nghiệm thu.\n\n"
+                f"{marker}\n\n**Status:** {story['planning_status']}; {story['verification_status']}.\n\n"
                 f"**Actor:** {story['actor']}\n\n**Epic nguồn:** {story['epic']}\n\n"
                 f"**MoSCoW:** {story['moscow']} · **Sprint nguồn:** {story['source_schedule']} · "
                 f"**SP nguồn:** {story['story_points']}\n\n**Phụ trách đề xuất trong nguồn:** {story['owners']}\n\n"
@@ -156,7 +163,7 @@ def main() -> None:
                 f"**Phụ thuộc story đề xuất:** {deps}\n\n"
                 f"## Acceptance criteria nguyên văn\n\n{ac}\n\n"
                 f"## Phân tích / điều kiện trước triển khai\n\n{story['analysis_note']}\n\n"
-                "**QA:** chuẩn bị happy path, biên và phân quyền; kết quả hiện tại Not run.\n\n"
+                f"**QA:** {story['verification_status']}; xem docs/qa/usecase-05-10-acceptance.md cho các story đã kiểm chứng.\n\n"
                 "**Estimate:** giữ SP nguồn; chưa có size/P50/P80. Chờ planning và dữ liệu năng lực; không quy đổi SP sang ngày.\n\n"
                 f"**Nguồn:** [usecase_2]({source_link}); SHA-256 `{sha256}`.\n\n"
                 f"**Phân tích SRS:** [bản draft]({analysis_link}). Các link file cần commit tài liệu trước khi sử dụng trên GitHub.\n"
@@ -187,7 +194,7 @@ def main() -> None:
             "Read existing issues and threads; match exact sync marker or verified equivalent scope",
             "Commit source snapshot and SRS before publishing links to them",
             "Preserve human edits, assignees, completion state and existing equivalent labels",
-            "US-07 remains blocked-policy; draft sync is not institutional policy acceptance",
+            "Draft sync records implementation decisions without claiming institutional sign-off",
             "Read back created/updated issues and Project membership before marking synced",
         ],
         "srs_issue": {
@@ -197,8 +204,8 @@ def main() -> None:
             "body": (
                 "<!-- roomshift:usecase-2:srs -->\n\n"
                 "SRS bổ sung ở trạng thái draft: 7 epic, 29 story, 19 Must / 6 Should / 4 Could, tổng 156 SP.\n\n"
-                "Sprint 3 được tính lại là 31 SP thay vì 33 trong nguồn. Giữ nguyên chính sách baseline không cho GV tự hủy; "
-                "US-07 bị chặn bởi chính sách. NEED_INFO được đối chiếu NEEDS_REVISION. EXPIRED còn là đề xuất.\n\n"
+                "Sprint 3 được tính lại là 31 SP thay vì 33 trong nguồn. Người dùng đã yêu cầu triển khai US-07 rút yêu cầu "
+                "và chốt hạn tạo mới 12 tiếng. NEED_INFO được đối chiếu NEEDS_REVISION. EXPIRED còn là đề xuất.\n\n"
                 f"- [SRS baseline](https://github.com/{REPO}/blob/main/{SRS})\n"
                 f"- [Phân tích chi tiết](https://github.com/{REPO}/blob/main/{ANALYSIS})\n"
                 f"- [29 story và AC nguồn](https://github.com/{REPO}/blob/main/docs/product/roomshift-usecase-2-backlog.md)\n\n"
@@ -215,7 +222,7 @@ def main() -> None:
 
     document = [
         "# RoomShift — Backlog truy vết usecase_2", "",
-        "**Trạng thái:** draft; AC dưới đây là nguyên văn nguồn, chưa phải kết quả kiểm thử.", "",
+        "**Trạng thái:** AC dưới đây là nguyên văn nguồn; kết quả nghiệm thu từng story lấy từ hồ sơ thực thi đã kiểm chứng khi có.", "",
         f"**Nguồn:** [usecase_2](sources/usecase_2.md); SHA-256 `{sha256}`.", "",
         "**Phân tích:** [SRS bổ sung](roomshift-usecase-2-analysis.md). ID US trong tài liệu này thuộc namespace usecase_2.", "",
         "**Phân biệt:** MoSCoW/sprint/SP/phụ trách là dữ liệu nguồn; actor/FR/phụ thuộc/lát cắt P0/ghi chú là phân tích đề xuất.", "",
@@ -239,8 +246,9 @@ def main() -> None:
         if story["source_story"]:
             document.extend(["**Mô tả nguyên văn:** " + " ".join(story["source_story"]), ""])
         document.extend(["**Acceptance criteria nguyên văn:**", ""])
-        document.extend(f"- [ ] {ac}" for ac in story["source_acceptance_criteria"])
-        document.extend(["", f"**Phân tích:** {story['analysis_note']}", "", "**Kết quả nghiệm thu:** Not run."])
+        checked = "x" if story["id"] in implemented else " "
+        document.extend(f"- [{checked}] {ac}" for ac in story["source_acceptance_criteria"])
+        document.extend(["", f"**Phân tích:** {story['analysis_note']}", "", f"**Kết quả nghiệm thu:** {story['verification_status']}."])
     (PRODUCT / "sources").mkdir(parents=True, exist_ok=True)
     (PRODUCT / "github").mkdir(parents=True, exist_ok=True)
     (PRODUCT / "sources/usecase_2.md").write_bytes(raw)

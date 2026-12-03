@@ -1,0 +1,79 @@
+{
+  "schema_version": 1,
+  "status": "verified",
+  "date": "2026-12-03",
+  "scope": "Project view 1 rows 7-12; source US-05 through US-10",
+  "project_url": "https://github.com/users/thanhhqse183846-eng/projects/6/views/1",
+  "source_sha256": "20ecb36aa4d6ce75cfcb2862e16e3287d70658df330963560a5c969c3701b554",
+  "stories": [
+    "US-05",
+    "US-06",
+    "US-07",
+    "US-08",
+    "US-09",
+    "US-10"
+  ],
+  "issues": [
+    24,
+    25,
+    26,
+    27,
+    28,
+    29
+  ],
+  "minimum_lead_hours": 12,
+  "exact_deadline_inclusive": true,
+  "withdrawal_states": [
+    "PENDING",
+    "NEEDS_REVISION"
+  ],
+  "withdrawal_result": "CANCELLED",
+  "claim_policy": "manual claim/release; exclusive ownership; transactionally checked",
+  "backend": {
+    "repository": "thanhhqse183846-eng/RoomShift-BE",
+    "pull_request": 6,
+    "pull_request_url": "https://github.com/thanhhqse183846-eng/RoomShift-BE/pull/6",
+    "head_sha": "e08e08fdf6fdec8a99ba95770c717af80ae0fbf2",
+    "merge_commit": "8ce1507b0652b83fc8ef577e54381192953fd119",
+    "merged_at": "2026-12-03T13:51:02Z",
+    "ci_run_id": 47119533266,
+    "ci_url": "https://github.com/thanhhqse183846-eng/RoomShift-BE/actions/runs/47119533266",
+    "ci_conclusion": "success",
+    "h2_passed": 14,
+    "optional_testcontainers_smoke_skipped": 1,
+    "postgresql_version": 16,
+    "postgresql_workflow_passed": 12
+  },
+  "frontend": {
+    "repository": "thanhhqse183846-eng/RoomShift-FE",
+    "pull_request": 4,
+    "pull_request_url": "https://github.com/thanhhqse183846-eng/RoomShift-FE/pull/4",
+    "head_sha": "05369af55abf9c5219406c08f1452256503b0434",
+    "merge_commit": "f8b00c618bfc4d894d4cc1736c1eb56d3dfd3373",
+    "merged_at": "2026-12-03T13:52:29Z",
+    "ci_run_id": 47119806603,
+    "ci_url": "https://github.com/thanhhqse183846-eng/RoomShift-FE/actions/runs/47119806603",
+    "ci_conclusion": "success",
+    "unit_tests_passed": 11,
+    "chromium_desktop_passed": 6,
+    "chromium_mobile_375px_passed": 6,
+    "browser_tests_use_mock_api": true,
+    "npm_audit_vulnerabilities": 0,
+    "initial_bundle_kb_before": 568,
+    "initial_bundle_kb_after": 396
+  },
+  "verification_scope": "Code, HTTP authorization/transactions, PostgreSQL migration and Chromium UI/network contracts. No claim of production deployment or institutional sign-off.",
+  "tracker_verification": {
+    "closed_issues": [
+      24,
+      25,
+      26,
+      27,
+      28,
+      29
+    ],
+    "project_status": "Done",
+    "source_acceptance_checkboxes_checked": 15,
+    "unrelated_project_metadata": "preserved"
+  }
+}

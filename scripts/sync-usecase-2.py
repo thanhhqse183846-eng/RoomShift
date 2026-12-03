@@ -166,7 +166,7 @@ def main():
             created = issue is None
             if created:
                 labels = [*spec["labels_proposed"], "usecase-2"]
-                if spec["id"] == "US-07":
+                if spec.get("story", {}).get("planning_status") == "blocked-policy":
                     labels.append("blocked-policy")
                 issue = gh("api", f"repos/{REPO}/issues", "--method", "POST", payload={"title": spec["title"], "body": spec["body"], "labels": labels})
             item = item_by_url.get(issue["html_url"])
@@ -227,7 +227,7 @@ def main():
                     story = story_by_id[entry["id"]]
                     if story["sprint"] == sprint:
                         body += f"- [ ] #{entry['number']} — {story['id']}: {story['title']} ({story['moscow']}, {story['story_points']} SP)\n"
-            body += "\nCác issue là backlog draft cần đối chiếu phần đã có với baseline; không tự mở lại hoặc thay đổi các issue MVP đã đóng. US-07 bị chặn bởi chính sách.\n"
+            body += "\nĐối chiếu tiến độ theo bằng chứng thực thi; giữ nguyên các issue MVP cũ. Các quyết định hạn tạo mới và rút yêu cầu được ghi tại mục 5 SRS.\n"
             gh("api", f"repos/{REPO}/issues/{srs['number']}", "--method", "PATCH", payload={"body": body})
 
     # Read back issue AC/markers and project membership/field values from GitHub.
@@ -252,7 +252,9 @@ def main():
             assert values["MoSCoW"]["name"] == story["moscow"]
             assert "usecase-2" in {label["name"] for label in issue["labels"]}
     assert len(receipt["issues"]) == 30 and len(project_nodes) == 30
-    assert "blocked-policy" in {label["name"] for label in readback[next(e["number"] for e in receipt["issues"] if e["id"] == "US-07")]["labels"]}
+    for entry in receipt["issues"]:
+        if entry["id"] in story_by_id and story_by_id[entry["id"]]["planning_status"] == "blocked-policy":
+            assert "blocked-policy" in {label["name"] for label in readback[entry["number"]]["labels"]}
     receipt["status"] = "issues-and-project-verified"
     receipt["verification"] = {"unique_issues": 30, "stories": 29, "project_items": 30, "source_acceptance_criteria": "preserved", "story_metadata": "verified", "application_tests": "Not run; requirements sync only"}
     RECEIPT.write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
