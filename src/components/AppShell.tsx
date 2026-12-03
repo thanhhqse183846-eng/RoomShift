@@ -1,7 +1,7 @@
 "use client";
 
-import { LogOut, Menu, RefreshCw, X } from "lucide-react";
-import { useState } from "react";
+import { Eye, EyeOff, KeyRound, Lock, LogOut, Menu, RefreshCw, X } from "lucide-react";
+import { useEffect, useState } from "react";
 import { BrandMark } from "./BrandMark";
 import { ThemeToggle } from "./ThemeToggle";
 import type { AuthUser } from "./LoginView";
@@ -70,11 +70,17 @@ export function AppShell({
   children,
 }: AppShellProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [passwordModalOpen, setPasswordModalOpen] = useState(false);
   const roleMeta = ROLE_META[user.role];
 
   function handleNavClick(id: string) {
     onSelectNav(id);
     setMobileMenuOpen(false);
+  }
+
+  function openPasswordModal() {
+    setMobileMenuOpen(false);
+    setPasswordModalOpen(true);
   }
 
   return (
@@ -184,6 +190,20 @@ export function AppShell({
 
           <button
             type="button"
+            onClick={openPasswordModal}
+            className="mt-2 flex min-h-10 w-full items-center justify-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors hover:opacity-90"
+            style={{
+              backgroundColor: "var(--rs-surface-2)",
+              borderColor: "var(--rs-border)",
+              color: "var(--rs-text-secondary)",
+            }}
+          >
+            <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Đổi mật khẩu</span>
+          </button>
+
+          <button
+            type="button"
             onClick={onLogout}
             className="mt-2 flex min-h-10 w-full items-center justify-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors hover:opacity-90"
             style={{
@@ -273,6 +293,19 @@ export function AppShell({
               <p className="mb-3 truncate text-[11px]" style={{ color: "var(--rs-text-muted)" }}>
                 {roleMeta.label} • {user.email}
               </p>
+              <button
+                type="button"
+                onClick={openPasswordModal}
+                className="mb-2 flex min-h-10 w-full items-center justify-center gap-2 rounded-xl border text-xs font-semibold"
+                style={{
+                  backgroundColor: "var(--rs-surface-2)",
+                  borderColor: "var(--rs-border)",
+                  color: "var(--rs-text)",
+                }}
+              >
+                <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+                Đổi mật khẩu
+              </button>
               <button
                 type="button"
                 onClick={onLogout}
@@ -419,6 +452,296 @@ export function AppShell({
             })}
           </nav>
         )}
+      </div>
+
+      {passwordModalOpen && (
+        <ChangePasswordModal onClose={() => setPasswordModalOpen(false)} />
+      )}
+    </div>
+  );
+}
+
+type PasswordFieldKey = "current" | "new" | "confirm";
+
+function ChangePasswordModal({ onClose }: { onClose: () => void }) {
+  const [values, setValues] = useState<Record<PasswordFieldKey, string>>({
+    current: "",
+    new: "",
+    confirm: "",
+  });
+  const [visible, setVisible] = useState<Record<PasswordFieldKey, boolean>>({
+    current: false,
+    new: false,
+    confirm: false,
+  });
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+
+  useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape" && !submitting) {
+        onClose();
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [onClose, submitting]);
+
+  const fields: Array<{
+    key: PasswordFieldKey;
+    id: string;
+    label: string;
+    autoComplete: string;
+    placeholder: string;
+  }> = [
+    {
+      key: "current",
+      id: "cp-current-password",
+      label: "Mật khẩu hiện tại",
+      autoComplete: "current-password",
+      placeholder: "Nhập mật khẩu hiện tại",
+    },
+    {
+      key: "new",
+      id: "cp-new-password",
+      label: "Mật khẩu mới",
+      autoComplete: "new-password",
+      placeholder: "Tối thiểu 6 ký tự",
+    },
+    {
+      key: "confirm",
+      id: "cp-confirm-password",
+      label: "Xác nhận mật khẩu mới",
+      autoComplete: "new-password",
+      placeholder: "Nhập lại mật khẩu mới",
+    },
+  ];
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setSuccess(null);
+
+    if (!values.current || !values.new || !values.confirm) {
+      setError("Vui lòng nhập đầy đủ thông tin");
+      return;
+    }
+    if (values.new.length < 6) {
+      setError("Mật khẩu mới cần tối thiểu 6 ký tự");
+      return;
+    }
+    if (values.new.length > 128) {
+      setError("Mật khẩu mới tối đa 128 ký tự");
+      return;
+    }
+    if (values.new !== values.confirm) {
+      setError("Mật khẩu xác nhận không khớp");
+      return;
+    }
+    if (values.new === values.current) {
+      setError("Mật khẩu mới phải khác mật khẩu hiện tại");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await fetch("/api/auth/change-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          currentPassword: values.current,
+          newPassword: values.new,
+          confirmPassword: values.confirm,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error ?? "Không thể đổi mật khẩu");
+        return;
+      }
+      setSuccess(data.message ?? "Đổi mật khẩu thành công");
+      setValues({ current: "", new: "", confirm: "" });
+    } catch {
+      setError("Không thể kết nối máy chủ. Vui lòng thử lại.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="change-password-modal-title"
+    >
+      <div
+        className="animate-rs-fade-in fixed inset-0 backdrop-blur-sm"
+        style={{ backgroundColor: "var(--rs-backdrop)" }}
+        onClick={() => {
+          if (!submitting) onClose();
+        }}
+        aria-hidden="true"
+      />
+
+      <div
+        className="animate-rs-scale relative z-10 w-full max-w-md rounded-2xl border p-6"
+        style={{
+          backgroundColor: "var(--rs-surface)",
+          borderColor: "var(--rs-border-strong)",
+          boxShadow: "var(--rs-shadow-lg)",
+        }}
+      >
+        <div className="mb-5 flex items-start justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl"
+              style={{
+                backgroundColor: "var(--rs-primary-soft)",
+                color: "var(--rs-primary)",
+              }}
+            >
+              <KeyRound className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <div>
+              <h2
+                id="change-password-modal-title"
+                className="text-base font-bold"
+                style={{ color: "var(--rs-text)" }}
+              >
+                Đổi mật khẩu
+              </h2>
+              <p className="text-xs" style={{ color: "var(--rs-text-secondary)" }}>
+                Cập nhật mật khẩu đăng nhập tài khoản của bạn
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={submitting}
+            aria-label="Đóng hộp thoại đổi mật khẩu"
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition-opacity hover:opacity-80 disabled:opacity-50"
+            style={{
+              backgroundColor: "var(--rs-surface-2)",
+              borderColor: "var(--rs-border)",
+              color: "var(--rs-text-secondary)",
+            }}
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-4">
+          {fields.map((field) => {
+            const isVisible = visible[field.key];
+            return (
+              <div key={field.key}>
+                <label
+                  htmlFor={field.id}
+                  className="mb-1.5 block text-xs font-semibold uppercase tracking-wide"
+                  style={{ color: "var(--rs-text-secondary)" }}
+                >
+                  {field.label} <span style={{ color: "var(--rs-rose)" }}>*</span>
+                </label>
+                <div className="relative">
+                  <Lock
+                    className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2"
+                    style={{ color: "var(--rs-text-muted)" }}
+                    aria-hidden="true"
+                  />
+                  <input
+                    id={field.id}
+                    type={isVisible ? "text" : "password"}
+                    required
+                    autoComplete={field.autoComplete}
+                    placeholder={field.placeholder}
+                    value={values[field.key]}
+                    onChange={(e) =>
+                      setValues((prev) => ({ ...prev, [field.key]: e.target.value }))
+                    }
+                    className="rs-input min-h-11 w-full rounded-xl py-2.5 pl-10 pr-11 font-mono text-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setVisible((prev) => ({ ...prev, [field.key]: !prev[field.key] }))
+                    }
+                    aria-label={isVisible ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
+                    className="absolute right-2.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg transition-opacity hover:opacity-80"
+                    style={{ color: "var(--rs-text-muted)" }}
+                  >
+                    {isVisible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+
+          {error && (
+            <div
+              role="alert"
+              aria-live="polite"
+              className="rounded-xl border px-3.5 py-2.5 text-xs font-medium sm:text-sm"
+              style={{
+                backgroundColor: "var(--rs-rose-soft)",
+                borderColor: "var(--rs-rose-border)",
+                color: "var(--rs-rose)",
+              }}
+            >
+              {error}
+            </div>
+          )}
+
+          {success && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="rounded-xl border px-3.5 py-2.5 text-xs font-medium sm:text-sm"
+              style={{
+                backgroundColor: "var(--rs-emerald-soft)",
+                borderColor: "var(--rs-emerald-border)",
+                color: "var(--rs-emerald)",
+              }}
+            >
+              {success}
+            </div>
+          )}
+
+          <div className="flex items-center justify-end gap-2.5 pt-2">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={submitting}
+              className="inline-flex min-h-10 items-center justify-center rounded-xl border px-4 py-2 text-xs font-semibold transition-opacity hover:opacity-90 disabled:opacity-50 sm:text-sm"
+              style={{
+                backgroundColor: "var(--rs-surface-2)",
+                borderColor: "var(--rs-border)",
+                color: "var(--rs-text-secondary)",
+              }}
+            >
+              Đóng
+            </button>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="inline-flex min-h-10 items-center justify-center rounded-xl px-4 py-2 text-xs font-semibold text-white transition-all hover:brightness-110 disabled:opacity-60 sm:text-sm"
+              style={{
+                backgroundColor: "var(--rs-primary)",
+                boxShadow: "var(--rs-primary-glow)",
+              }}
+            >
+              {submitting ? "Đang cập nhật..." : "Lưu mật khẩu"}
+            </button>
+          </div>
+        </form>
       </div>
     </div>
   );

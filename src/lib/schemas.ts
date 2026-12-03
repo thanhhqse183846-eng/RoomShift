@@ -11,6 +11,24 @@ export const LoginInputSchema = z.object({
   password: z.string().min(1, "Vui lòng nhập mật khẩu"),
 });
 
+export const ChangePasswordInputSchema = z
+  .object({
+    currentPassword: z.string().min(1, "Vui lòng nhập mật khẩu hiện tại"),
+    newPassword: z
+      .string()
+      .min(6, "Mật khẩu mới cần tối thiểu 6 ký tự")
+      .max(128, "Mật khẩu mới tối đa 128 ký tự"),
+    confirmPassword: z.string().min(1, "Vui lòng xác nhận mật khẩu mới"),
+  })
+  .refine((data) => data.newPassword === data.confirmPassword, {
+    message: "Mật khẩu xác nhận không khớp",
+    path: ["confirmPassword"],
+  })
+  .refine((data) => data.newPassword !== data.currentPassword, {
+    message: "Mật khẩu mới phải khác mật khẩu hiện tại",
+    path: ["newPassword"],
+  });
+
 export const CreateChangeRequestSchema = z.object({
   sessionId: z.string().min(1, "Vui lòng chọn buổi học"),
   reason: z.string().trim().min(5, "Lý do đổi phòng cần tối thiểu 5 ký tự").max(500),

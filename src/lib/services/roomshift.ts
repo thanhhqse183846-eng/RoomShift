@@ -64,6 +64,33 @@ export function authenticateUser(
   return { id: row.id, name: row.name, email: row.email, role: row.role };
 }
 
+/** Verify the user's current password and update their stored hash with a fresh scrypt hash. */
+export function changeUserPassword(
+  db: DatabaseSync,
+  userId: string,
+  currentPassword: string,
+  newPassword: string
+): void {
+  const row = db
+    .prepare("SELECT id, password_hash, is_active FROM users WHERE id = ?")
+    .get(userId) as { id: string; password_hash: string; is_active: number } | undefined;
+
+  if (!row) {
+    throw new DomainError(404, "Không tìm thấy người dùng", "USER_NOT_FOUND");
+  }
+  if (row.is_active !== 1) {
+    throw new DomainError(403, "Tài khoản đã bị vô hiệu hóa", "ACCOUNT_DISABLED");
+  }
+  if (!verifyPassword(currentPassword, row.password_hash)) {
+    throw new DomainError(400, "Mật khẩu hiện tại không đúng", "INVALID_CURRENT_PASSWORD");
+  }
+  if (currentPassword === newPassword) {
+    throw new DomainError(400, "Mật khẩu mới phải khác mật khẩu hiện tại", "SAME_PASSWORD");
+  }
+
+  db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hashPassword(newPassword), row.id);
+}
+
 export function getLecturerSessions(db: DatabaseSync, lecturerId: string) {
   return db
     .prepare(

@@ -2,7 +2,8 @@ import crypto from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { createDb, hashPassword, seedDatabase, verifyPassword } from "@/lib/db";
-import { authenticateUser } from "@/lib/services/roomshift";
+import { ChangePasswordInputSchema } from "@/lib/schemas";
+import { authenticateUser, changeUserPassword, DomainError } from "@/lib/services/roomshift";
 
 function legacySha256(password: string): string {
   return crypto.createHash("sha256").update(`roomshift:${password}`).digest("hex");
@@ -104,5 +105,109 @@ describe("Task 1: scrypt Password Hashing & Legacy Migration", () => {
       .prepare("SELECT password_hash FROM users WHERE id = ?")
       .get("u-legacy-locked") as { password_hash: string };
     expect(row.password_hash).toBe(legacyHash);
+  });
+});
+
+describe("Task 2: changeUserPassword", () => {
+  const openDbs: DatabaseSync[] = [];
+
+  function setupSeededDb(): DatabaseSync {
+    const db = createDb(":memory:");
+    seedDatabase(db);
+    openDbs.push(db);
+    return db;
+  }
+
+  afterEach(() => {
+    while (openDbs.length > 0) {
+      openDbs.pop()?.close();
+    }
+  });
+
+  it("throws DomainError when current password is wrong and keeps existing password intact", () => {
+    const db = setupSeededDb();
+    const user = authenticateUser(db, "lecturer1@roomshift.edu.vn", "RoomShift@2026");
+    expect(user).not.toBeNull();
+
+    expect(() =>
+      changeUserPassword(db, user!.id, "WrongPassword!", "NewSecret@2026")
+    ).toThrow(DomainError);
+
+    expect(authenticateUser(db, "lecturer1@roomshift.edu.vn", "RoomShift@2026")?.id).toBe(user!.id);
+    expect(authenticateUser(db, "lecturer1@roomshift.edu.vn", "NewSecret@2026")).toBeNull();
+  });
+
+  it("updates password hash to scrypt so old password fails and new password succeeds", () => {
+    const db = setupSeededDb();
+    const user = authenticateUser(db, "lecturer1@roomshift.edu.vn", "RoomShift@2026");
+    expect(user).not.toBeNull();
+
+    changeUserPassword(db, user!.id, "RoomShift@2026", "NewSecret@2026");
+
+    const row = db
+      .prepare("SELECT password_hash FROM users WHERE id = ?")
+      .get(user!.id) as { password_hash: string };
+    expect(row.password_hash.startsWith("scrypt:")).toBe(true);
+
+    expect(authenticateUser(db, "lecturer1@roomshift.edu.vn", "RoomShift@2026")).toBeNull();
+    expect(authenticateUser(db, "lecturer1@roomshift.edu.vn", "NewSecret@2026")?.id).toBe(user!.id);
+  });
+
+  it("throws DomainError for missing or inactive user", () => {
+    const db = setupSeededDb();
+
+    expect(() =>
+      changeUserPassword(db, "non-existent-user", "RoomShift@2026", "NewSecret@2026")
+    ).toThrow(DomainError);
+
+    db.prepare(
+      "INSERT INTO users (id, name, email, password_hash, role, is_active) VALUES (?, ?, ?, ?, ?, ?)"
+    ).run("u-inactive", "Inactive User", "inactive@roomshift.edu.vn", hashPassword("RoomShift@2026"), "STUDENT", 0);
+
+    expect(() =>
+      changeUserPassword(db, "u-inactive", "RoomShift@2026", "NewSecret@2026")
+    ).toThrow(DomainError);
+  });
+
+  it("ChangePasswordInputSchema validates password length, confirmation match, and difference from current", () => {
+    expect(
+      ChangePasswordInputSchema.safeParse({
+        currentPassword: "OldPassword1",
+        newPassword: "NewPassword1",
+        confirmPassword: "NewPassword1",
+      }).success
+    ).toBe(true);
+
+    expect(
+      ChangePasswordInputSchema.safeParse({
+        currentPassword: "OldPassword1",
+        newPassword: "short",
+        confirmPassword: "short",
+      }).success
+    ).toBe(false);
+
+    expect(
+      ChangePasswordInputSchema.safeParse({
+        currentPassword: "OldPassword1",
+        newPassword: "a".repeat(129),
+        confirmPassword: "a".repeat(129),
+      }).success
+    ).toBe(false);
+
+    expect(
+      ChangePasswordInputSchema.safeParse({
+        currentPassword: "OldPassword1",
+        newPassword: "NewPassword1",
+        confirmPassword: "MismatchPassword",
+      }).success
+    ).toBe(false);
+
+    expect(
+      ChangePasswordInputSchema.safeParse({
+        currentPassword: "SamePassword1",
+        newPassword: "SamePassword1",
+        confirmPassword: "SamePassword1",
+      }).success
+    ).toBe(false);
   });
 });
