@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { hashPassword } from "../db";
+import { hashPassword, verifyPassword } from "../db";
 import { getFeatureLabel } from "../format";
 import type { Role } from "../schemas";
 
@@ -55,8 +55,40 @@ export function authenticateUser(
 
   if (!row) return null;
   if (row.is_active !== 1) return null;
-  if (row.password_hash !== hashPassword(password)) return null;
+  if (!verifyPassword(password, row.password_hash)) return null;
+
+  if (!row.password_hash.startsWith("scrypt:")) {
+    db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hashPassword(password), row.id);
+  }
+
   return { id: row.id, name: row.name, email: row.email, role: row.role };
+}
+
+/** Verify the user's current password and update their stored hash with a fresh scrypt hash. */
+export function changeUserPassword(
+  db: DatabaseSync,
+  userId: string,
+  currentPassword: string,
+  newPassword: string
+): void {
+  const row = db
+    .prepare("SELECT id, password_hash, is_active FROM users WHERE id = ?")
+    .get(userId) as { id: string; password_hash: string; is_active: number } | undefined;
+
+  if (!row) {
+    throw new DomainError(404, "Không tìm thấy người dùng", "USER_NOT_FOUND");
+  }
+  if (row.is_active !== 1) {
+    throw new DomainError(403, "Tài khoản đã bị vô hiệu hóa", "ACCOUNT_DISABLED");
+  }
+  if (!verifyPassword(currentPassword, row.password_hash)) {
+    throw new DomainError(400, "Mật khẩu hiện tại không đúng", "INVALID_CURRENT_PASSWORD");
+  }
+  if (currentPassword === newPassword) {
+    throw new DomainError(400, "Mật khẩu mới phải khác mật khẩu hiện tại", "SAME_PASSWORD");
+  }
+
+  db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hashPassword(newPassword), row.id);
 }
 
 export function getLecturerSessions(db: DatabaseSync, lecturerId: string) {
@@ -206,7 +238,7 @@ export function getLecturerRequests(db: DatabaseSync, lecturerId: string) {
        JOIN rooms r ON r.id = s.room_id
        JOIN campuses cp ON cp.id = r.campus_id
        WHERE cr.requester_id = ?
-       ORDER BY cr.updated_at DESC`
+       ORDER BY cr.updated_at DESC, cr.rowid DESC`
     )
     .all(lecturerId);
 }
@@ -375,38 +407,80 @@ export function resubmitChangeRequest(
   return getRequestDetail(db, requestId, { id: lecturerId, role: "LECTURER" });
 }
 
-export function withdrawChangeRequest(db: DatabaseSync, lecturerId: string, requestId: string) {
+export function cancelChangeRequest(
+  db: DatabaseSync,
+  requestId: string,
+  lecturerId: string,
+  reason?: string
+): { id: string; status: "CANCELLED" } {
   const ts = nowIso();
+  const comment = reason?.trim() ?? "";
+
   db.exec("BEGIN IMMEDIATE");
   try {
-    const existing = db.prepare(
-      `SELECT cr.requester_id, cr.status, cr.claimed_by, c.code as class_code
-       FROM change_requests cr JOIN sessions s ON s.id = cr.session_id
-       JOIN classes c ON c.id = s.class_id WHERE cr.id = ?`
-    ).get(requestId) as { requester_id: string; status: string; claimed_by: string | null; class_code: string } | undefined;
-    if (!existing) throw new DomainError(404, "Không tìm thấy yêu cầu", "REQUEST_NOT_FOUND");
-    if (existing.requester_id !== lecturerId) throw new DomainError(403, "Không có quyền rút yêu cầu này", "FORBIDDEN");
-    if (!["PENDING", "NEEDS_REVISION"].includes(existing.status)) {
-      throw new DomainError(409, "Chỉ được rút yêu cầu đang chờ hoặc cần bổ sung", "INVALID_STATUS");
+    const existing = db
+      .prepare(
+        `SELECT cr.id, cr.requester_id, cr.status, cr.claimed_by, c.code as class_code, u.name as lecturer_name
+         FROM change_requests cr
+         JOIN sessions s ON s.id = cr.session_id
+         JOIN classes c ON c.id = s.class_id
+         JOIN users u ON u.id = cr.requester_id
+         WHERE cr.id = ?`
+      )
+      .get(requestId) as
+      | { id: string; requester_id: string; status: string; claimed_by: string | null; class_code: string; lecturer_name: string }
+      | undefined;
+
+    if (!existing) {
+      throw new DomainError(404, "Không tìm thấy yêu cầu", "REQUEST_NOT_FOUND");
     }
+    if (existing.requester_id !== lecturerId) {
+      throw new DomainError(403, "Không có quyền hủy yêu cầu này", "FORBIDDEN");
+    }
+    if (existing.status !== "PENDING" && existing.status !== "NEEDS_REVISION") {
+      throw new DomainError(
+        409,
+        "Chỉ được hủy yêu cầu ở trạng thái PENDING hoặc NEEDS_REVISION",
+        "INVALID_STATUS"
+      );
+    }
+
     db.prepare(
-      "UPDATE change_requests SET status = 'CANCELLED', claimed_by = NULL, claimed_at = NULL, updated_at = ?, version = version + 1 WHERE id = ?"
+      `UPDATE change_requests
+       SET status = 'CANCELLED', claimed_by = NULL, claimed_at = NULL, updated_at = ?, version = version + 1
+       WHERE id = ? AND status IN ('PENDING', 'NEEDS_REVISION')`
     ).run(ts, requestId);
+
     db.prepare(
-      "INSERT INTO request_events (id, request_id, actor_id, action, comment, created_at) VALUES (?, ?, ?, 'WITHDRAWN', ?, ?)"
-    ).run(uid("evt"), requestId, lecturerId, `${existing.status} → CANCELLED: Giảng viên rút yêu cầu`, ts);
+      "INSERT INTO request_events (id, request_id, actor_id, action, comment, created_at) VALUES (?, ?, ?, 'CANCELLED', ?, ?)"
+    ).run(uid("evt"), requestId, lecturerId, comment, ts);
+
     db.prepare(
       "INSERT INTO audit_logs (id, actor_id, action, target_type, target_id, detail_json, created_at) VALUES (?, ?, 'REQUEST_WITHDRAWN', 'CHANGE_REQUEST', ?, ?, ?)"
     ).run(uid("audit"), lecturerId, requestId, JSON.stringify({ fromStatus: existing.status, toStatus: "CANCELLED" }), ts);
-    if (existing.claimed_by) insertUserNotifications(db, [existing.claimed_by], {
-      requestId, eventType: "REQUEST_WITHDRAWN", title: `[${existing.class_code}] Giảng viên đã rút yêu cầu`,
-      message: "Yêu cầu đã được rút; lịch học và phòng hiện tại được giữ nguyên.", createdAt: ts,
+    const coordIds = existing.claimed_by ? [existing.claimed_by] : getAllCoordinatorIds(db);
+    insertUserNotifications(db, coordIds, {
+      requestId,
+      eventType: "REQUEST_CANCELLED",
+      title: `[${existing.class_code}] Giảng viên đã hủy yêu cầu`,
+      message: comment
+        ? `${existing.lecturer_name} đã hủy yêu cầu đổi phòng lớp ${existing.class_code}. Lý do: ${comment}`
+        : `${existing.lecturer_name} đã hủy yêu cầu đổi phòng lớp ${existing.class_code}.`,
+      createdAt: ts,
     });
+
     db.exec("COMMIT");
   } catch (err) {
     db.exec("ROLLBACK");
     throw err;
   }
+
+  return { id: requestId, status: "CANCELLED" };
+}
+
+// Both public endpoints share one transaction and preserve the established cancel API.
+export function withdrawChangeRequest(db: DatabaseSync, lecturerId: string, requestId: string) {
+  cancelChangeRequest(db, requestId, lecturerId);
   return getRequestDetail(db, requestId, { id: lecturerId, role: "LECTURER" });
 }
 
@@ -1160,7 +1234,7 @@ export function getStudentSessions(db: DatabaseSync, studentId: string) {
               (SELECT old_r.code FROM room_changes rc
                JOIN rooms old_r ON old_r.id = rc.old_room_id
                WHERE rc.session_id = s.id
-               ORDER BY rc.applied_at DESC LIMIT 1) as last_old_room_code
+               ORDER BY rc.applied_at DESC, rc.rowid DESC LIMIT 1) as last_old_room_code
        FROM sessions s
        JOIN enrollments e ON e.class_id = s.class_id AND e.student_id = ?
        JOIN classes c ON c.id = s.class_id
@@ -1203,12 +1277,14 @@ export function getStudentSessionDetail(db: DatabaseSync, studentId: string, ses
 
   const changes = db
     .prepare(
-      `SELECT rc.*, old_r.code as old_room_code, new_r.code as new_room_code
+      `SELECT rc.*,
+              old_r.code as old_room_code, old_r.floor as old_room_floor,
+              new_r.code as new_room_code, new_r.floor as new_room_floor
        FROM room_changes rc
        JOIN rooms old_r ON old_r.id = rc.old_room_id
        JOIN rooms new_r ON new_r.id = rc.new_room_id
        WHERE rc.session_id = ?
-       ORDER BY rc.applied_at DESC`
+       ORDER BY rc.applied_at DESC, rc.rowid DESC`
     )
     .all(sessionId);
 
@@ -1247,7 +1323,7 @@ export function getStudentNotifications(db: DatabaseSync, studentId: string) {
        JOIN rooms old_r ON old_r.id = rc.old_room_id
        JOIN rooms new_r ON new_r.id = rc.new_room_id
        WHERE n.user_id = ?
-       ORDER BY n.created_at DESC`
+       ORDER BY n.created_at DESC, n.rowid DESC`
     )
     .all(studentId);
 }
@@ -1279,7 +1355,7 @@ export function getUserNotifications(db: DatabaseSync, userId: string) {
       `SELECT id, user_id, request_id, event_type, title, message, created_at, read_at
        FROM user_notifications
        WHERE user_id = ?
-       ORDER BY created_at DESC`
+       ORDER BY created_at DESC, rowid DESC`
     )
     .all(userId);
 }

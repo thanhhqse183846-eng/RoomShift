@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { DatabaseSync } from "node:sqlite";
-import { createDb, hashPassword, initSchema, seedDatabase } from "@/lib/db";
+import { createDb, hashPassword, initSchema, seedDatabase, verifyPassword } from "@/lib/db";
 import { SESSION_COOKIE_NAME, signSessionToken, type SessionUser } from "@/lib/auth";
 import { RoleSchema } from "@/lib/schemas";
 import {
@@ -747,7 +747,7 @@ describe("US-24 Academic Data CRUD and US-25 CSV Import Preview/Commit (Task 3)"
     const csvWithBomAndCrlf =
       "\uFEFFcode,campusId,building,floor,capacity,features\r\n" +
       'C1.101,c-1,"Tòa C1",Tầng 1,45,PROJECTOR|AUDIO\r\n' +
-      "A1.101,c-1,Tòa A1,Tầng 1,35,PROJECTOR\r\n" + // already exists in DB -> duplicate
+      "101,c-1,Tòa nhà Chính,Tầng 1,35,PROJECTOR\r\n" + // already exists in DB -> duplicate
       ",c-1,Tòa C1,Tầng 1,30,PROJECTOR\r\n" + // row 3: missing code
       "C1.102,c-999,Tòa C1,Tầng 1,40,AUDIO\r\n" + // row 4: unknown campusId
       "C1.103,c-1,Tòa C1,Tầng 1,-5,AUDIO\n"; // row 5: invalid capacity
@@ -866,11 +866,12 @@ describe("US-26 User & Role Management and US-27 System Settings (Task 4)", () =
     expect(created.is_active).toBe(1);
     expect("password_hash" in created).toBe(false);
 
-    // Stored hash matches hashPassword and authenticates cleanly
+    // Stored hash is scrypt-hashed, verifies via verifyPassword, and authenticates cleanly
     const rawRow = db
       .prepare("SELECT password_hash, is_active FROM users WHERE id = ?")
       .get(created.id) as { password_hash: string; is_active: number };
-    expect(rawRow.password_hash).toBe(hashPassword("Password@123"));
+    expect(rawRow.password_hash.startsWith("scrypt:")).toBe(true);
+    expect(verifyPassword("Password@123", rawRow.password_hash)).toBe(true);
     expect(rawRow.is_active).toBe(1);
     expect(authenticateUser(db, "newlec@roomshift.edu.vn", "Password@123")?.id).toBe(created.id);
 
@@ -1181,8 +1182,8 @@ describe("US-28 Analytics & CSV Export and US-29 Audit Logs & Outbox Monitor/Ret
     expect(summary.topRooms).toEqual([
       {
         roomId: "r-201",
-        roomCode: "A1.201",
-        building: "Tòa A1",
+        roomCode: "201",
+        building: "Tòa nhà Chính",
         count: 1,
       },
     ]);
@@ -1215,11 +1216,11 @@ describe("US-28 Analytics & CSV Export and US-29 Audit Logs & Outbox Monitor/Ret
 
     const approvedRow = lines.find((l) => l.startsWith(`${req1.id},`));
     expect(approvedRow).toBeDefined();
-    expect(approvedRow).toContain(",SE1801,APPROVED,A1.101,A1.201,");
+    expect(approvedRow).toContain(",SWP309.1,APPROVED,101,201,");
 
     const pendingRow = lines.find((l) => l.startsWith(`${req2.id},`));
     expect(pendingRow).toBeDefined();
-    expect(pendingRow).toContain(",SE1802,PENDING,A1.102,,");
+    expect(pendingRow).toContain(",PRJ301.1,PENDING,102,,");
   });
 
   it("US-28: escapeCsvCell and exportAnalyticsCsv apply RFC-4180 quoting and neutralize formula injection", () => {
@@ -1463,9 +1464,9 @@ describe("US-28 Analytics & CSV Export and US-29 Audit Logs & Outbox Monitor/Ret
     expect(() =>
       upsertRoom(db, "u-admin-1", {
         id: "r-101",
-        code: "A1.101",
+        code: "101",
         campusId: "c-1",
-        building: "Tòa A1",
+        building: "Tòa nhà Chính",
         floor: "Tầng 1",
         capacity: 35,
         isActive: false,

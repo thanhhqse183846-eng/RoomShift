@@ -56,11 +56,11 @@ describe("Selected rows 7–12: deadline, withdrawal and migration regressions",
     const cancelled = withdrawChangeRequest(db, lecturer.id, req.id);
     expect(cancelled.status).toBe("CANCELLED");
     expect(cancelled.claimed_by).toBeNull();
-    expect((cancelled.events.at(-1) as { action: string }).action).toBe("WITHDRAWN");
+    expect((cancelled.events.at(-1) as { action: string }).action).toBe("CANCELLED");
     expect(db.prepare("SELECT * FROM sessions WHERE id = 'ses-1'").get()).toEqual(schedule);
     expect(db.prepare("SELECT count(*) AS n FROM room_changes").get()).toEqual({ n: 0 });
-    expect(getUserNotifications(db, "u-coord-1").filter((n) => n.event_type === "REQUEST_WITHDRAWN")).toHaveLength(1);
-    expect(getUserNotifications(db, "u-coord-2").filter((n) => n.event_type === "REQUEST_WITHDRAWN")).toHaveLength(0);
+    expect(getUserNotifications(db, "u-coord-1").filter((n) => n.event_type === "REQUEST_CANCELLED")).toHaveLength(1);
+    expect(getUserNotifications(db, "u-coord-2").filter((n) => n.event_type === "REQUEST_CANCELLED")).toHaveLength(0);
     expect((getLecturerSessions(db, lecturer.id) as Array<{ id: string; open_request_id: string | null }>).find((s) => s.id === "ses-1")?.open_request_id).toBeNull();
     expect(() => withdrawChangeRequest(db, lecturer.id, req.id)).toThrow();
     expect(createChangeRequest(db, lecturer.id, input).status).toBe("PENDING");

@@ -73,7 +73,7 @@ Nếu muốn bấm chạy deploy ngay trong tab **Actions → Deploy to Vercel (
 
 | Vai trò | Email | Mật khẩu |
 |---|---|---|
-| Giảng viên (Lecturer) | `lecturer1@roomshift.edu.vn` | `123456` |
-| Điều phối viên (Coordinator) | `coord1@roomshift.edu.vn` | `123456` |
-| Sinh viên (Student) | `student1@roomshift.edu.vn` | `123456` |
-| Quản trị viên (Admin) | `admin1@roomshift.edu.vn` | `123456` |
+| Giảng viên (Lecturer) | `lecturer1@roomshift.edu.vn` | `RoomShift@2026` |
+| Điều phối viên (Coordinator) | `coordinator1@roomshift.edu.vn` / `coordinator2@roomshift.edu.vn` | `RoomShift@2026` |
+| Sinh viên (Student) | `student1@roomshift.edu.vn` | `RoomShift@2026` |
+| Quản trị viên (Admin) | `admin1@roomshift.edu.vn` | `RoomShift@2026` |

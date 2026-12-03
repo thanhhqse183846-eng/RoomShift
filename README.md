@@ -41,7 +41,7 @@ npm run build       # Build Next.js production
 
 | Vai trò | Email | Mật khẩu |
 |---|---|---|
-| Giảng viên (`LECTURER`) | `lecturer1@roomshift.edu.vn` | `123456` |
-| Điều phối viên (`COORDINATOR`) | `coord1@roomshift.edu.vn` | `123456` |
-| Sinh viên (`STUDENT`) | `student1@roomshift.edu.vn` | `123456` |
-| Quản trị viên (`ADMIN`) | `admin1@roomshift.edu.vn` | `123456` |
+| Giảng viên (`LECTURER`) | `lecturer1@roomshift.edu.vn` | `RoomShift@2026` |
+| Điều phối viên (`COORDINATOR`) | `coordinator1@roomshift.edu.vn` / `coordinator2@roomshift.edu.vn` | `RoomShift@2026` |
+| Sinh viên (`STUDENT`) | `student1@roomshift.edu.vn` | `RoomShift@2026` |
+| Quản trị viên (`ADMIN`) | `admin1@roomshift.edu.vn` | `RoomShift@2026` |

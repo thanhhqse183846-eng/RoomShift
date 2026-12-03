@@ -11,9 +11,18 @@ dist/
 
 # Local SQLite database
 *.db
+*.db-*
 *.db-journal
 *.db-wal
 *.db-shm
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+*-wal
+*-shm
 data/*.sqlite*
 
 # Environment
@@ -38,3 +47,6 @@ RoomShift-BE/
 2026-12-02-admin-usecase2-continuation.md
 .worktrees/
 .superpowers/
+superpowers/
+docs/superpowers/
+**/superpowers/plans/

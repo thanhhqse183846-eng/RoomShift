@@ -4,8 +4,40 @@ import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 
-export function hashPassword(password: string): string {
+const SCRYPT_KEYLEN = 64;
+
+function legacyHashPassword(password: string): string {
   return crypto.createHash("sha256").update(`roomshift:${password}`).digest("hex");
+}
+
+/** Hash a plaintext password with a random 16-byte salt using scrypt. */
+export function hashPassword(password: string): string {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const derived = crypto.scryptSync(password, salt, SCRYPT_KEYLEN).toString("hex");
+  return `scrypt:${salt}:${derived}`;
+}
+
+/** Verify a plaintext password against a scrypt or legacy SHA-256 stored hash. */
+export function verifyPassword(password: string, storedHash: string): boolean {
+  if (storedHash.startsWith("scrypt:")) {
+    const parts = storedHash.split(":");
+    if (parts.length !== 3) return false;
+    const [, salt, keyHex] = parts;
+    if (!salt || !keyHex || keyHex.length !== SCRYPT_KEYLEN * 2 || !/^[0-9a-f]+$/i.test(keyHex)) {
+      return false;
+    }
+    const expected = Buffer.from(keyHex, "hex");
+    const derived = crypto.scryptSync(password, salt, SCRYPT_KEYLEN);
+    return expected.length === derived.length && crypto.timingSafeEqual(expected, derived);
+  }
+
+  const legacyHex = legacyHashPassword(password);
+  if (storedHash.length !== legacyHex.length || !/^[0-9a-f]+$/i.test(storedHash)) {
+    return false;
+  }
+  const expected = Buffer.from(storedHash, "hex");
+  const actual = Buffer.from(legacyHex, "hex");
+  return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
 }
 
 /**
@@ -357,6 +389,11 @@ function migrateExistingSchema(db: DatabaseSync): void {
     db.exec("PRAGMA foreign_keys = OFF");
     db.exec("BEGIN IMMEDIATE");
     try {
+      const crCols = db.prepare("PRAGMA table_info(change_requests)").all() as Array<{ name: string }>;
+      const hasClaimedBy = crCols.some((c) => c.name === "claimed_by");
+      const hasClaimedAt = crCols.some((c) => c.name === "claimed_at");
+      const claimedBySelect = hasClaimedBy ? "claimed_by" : "NULL";
+      const claimedAtSelect = hasClaimedAt ? "claimed_at" : "NULL";
       db.exec(`
         CREATE TABLE change_requests_new (
           id TEXT PRIMARY KEY,
@@ -373,7 +410,7 @@ function migrateExistingSchema(db: DatabaseSync): void {
           version INTEGER NOT NULL DEFAULT 1
         );
         INSERT INTO change_requests_new (rowid, id, session_id, requester_id, reason, student_count, required_features_json, status, claimed_by, claimed_at, created_at, updated_at, version)
-        SELECT rowid, id, session_id, requester_id, reason, student_count, required_features_json, status, claimed_by, claimed_at, created_at, updated_at, version FROM change_requests;
+        SELECT rowid, id, session_id, requester_id, reason, student_count, required_features_json, status, ${claimedBySelect}, ${claimedAtSelect}, created_at, updated_at, version FROM change_requests;
         DROP TABLE change_requests;
         ALTER TABLE change_requests_new RENAME TO change_requests;
       `);
@@ -408,7 +445,7 @@ function migrateExistingSchema(db: DatabaseSync): void {
           end_time TEXT NOT NULL
         );
         INSERT INTO room_changes_new (id, request_id, session_id, old_room_id, new_room_id, approved_by, applied_at, start_time, end_time)
-        SELECT id, request_id, session_id, old_room_id, new_room_id, approved_by, applied_at, start_time, end_time FROM room_changes;
+        SELECT id, request_id, session_id, old_room_id, new_room_id, approved_by, applied_at, start_time, end_time FROM room_changes ORDER BY rowid ASC;
         DROP TABLE room_changes;
         ALTER TABLE room_changes_new RENAME TO room_changes;
       `);
@@ -426,10 +463,11 @@ export function seedDatabase(db: DatabaseSync): void {
   const pwHash = hashPassword("RoomShift@2026");
   const existing = db.prepare("SELECT COUNT(*) as count FROM users").get() as { count: number };
   if (existing.count > 0) {
-    // Ensure Admin demo account exists on upgraded databases
+    // Ensure Admin demo account & enriched multi-subject courses exist on upgraded databases
     db.prepare(
       "INSERT OR IGNORE INTO users (id, name, email, password_hash, role) VALUES (?, ?, ?, ?, ?)"
     ).run("u-admin-1", "Quản Trị Hệ Thống", "admin1@roomshift.edu.vn", pwHash, "ADMIN");
+    seedAdditionalSubjects(db);
     return;
   }
 
@@ -442,31 +480,41 @@ export function seedDatabase(db: DatabaseSync): void {
     insertUser.run("u-lec-2", "ThS. Trần Thị Bình", "lecturer2@roomshift.edu.vn", pwHash, "LECTURER");
     insertUser.run("u-coord-1", "Lê Minh Điều Phối", "coordinator1@roomshift.edu.vn", pwHash, "COORDINATOR");
     insertUser.run("u-coord-2", "Phạm Thu Điều Phối", "coordinator2@roomshift.edu.vn", pwHash, "COORDINATOR");
-    insertUser.run("u-stu-1", "Hoàng Sinh Viên (SE1801)", "student1@roomshift.edu.vn", pwHash, "STUDENT");
-    insertUser.run("u-stu-2", "Võ Sinh Viên (SE1801)", "student2@roomshift.edu.vn", pwHash, "STUDENT");
-    insertUser.run("u-stu-3", "Đặng Sinh Viên (SE1802)", "student3@roomshift.edu.vn", pwHash, "STUDENT");
+    insertUser.run("u-stu-1", "Hoàng Sinh Viên", "student1@roomshift.edu.vn", pwHash, "STUDENT");
+    insertUser.run("u-stu-2", "Võ Sinh Viên", "student2@roomshift.edu.vn", pwHash, "STUDENT");
+    insertUser.run("u-stu-3", "Đặng Sinh Viên", "student3@roomshift.edu.vn", pwHash, "STUDENT");
     insertUser.run("u-admin-1", "Quản trị viên Hệ thống", "admin1@roomshift.edu.vn", pwHash, "ADMIN");
 
     const insertCampus = db.prepare("INSERT INTO campuses (id, name, address) VALUES (?, ?, ?)");
-    insertCampus.run("c-1", "Cơ sở 1 - Quận 1", "268 Lý Thường Kiệt, Quận 10, TP.HCM");
-    insertCampus.run("c-2", "Cơ sở 2 - Thủ Đức", "Khu Công Nghệ Cao, TP. Thủ Đức, TP.HCM");
+    insertCampus.run(
+      "c-1",
+      "Đại học FPT TP.HCM (Khu CNC)",
+      "Lô E2a-7, Đường D1, Khu Công Nghệ Cao, P. Long Thạnh Mỹ, TP. Thủ Đức, TP.HCM"
+    );
+    insertCampus.run(
+      "c-2",
+      "Đại học FPT TP.HCM (Cơ sở NVH Sinh viên)",
+      "Lưu Hữu Phước, Đông Hòa, Khu Đô thị ĐHQG TP.HCM"
+    );
 
     const insertRoom = db.prepare(
       "INSERT INTO rooms (id, code, campus_id, building, floor, capacity, is_active) VALUES (?, ?, ?, ?, ?, ?, ?)"
     );
-    // Campus 1 rooms
-    insertRoom.run("r-101", "A1.101", "c-1", "Tòa A1", "Tầng 1", 35, 1);
-    insertRoom.run("r-102", "A1.102", "c-1", "Tòa A1", "Tầng 1", 39, 1); // Edge case: 39 chỗ (không đủ cho lớp 40)
-    insertRoom.run("r-201", "A1.201", "c-1", "Tòa A1", "Tầng 2", 40, 1); // Edge case: đúng 40 chỗ
-    insertRoom.run("r-202", "A2.202", "c-1", "Tòa A2", "Tầng 2", 60, 1);
-    insertRoom.run("r-301", "A2.301", "c-1", "Tòa A2", "Tầng 3", 80, 0); // Inactive room
-    insertRoom.run("r-302", "B1.302", "c-1", "Tòa B1", "Tầng 3", 50, 1); // No map asset (for AC9 fallback)
-    // Campus 2 rooms
-    insertRoom.run("r-c2-101", "H1.101", "c-2", "Tòa H1", "Tầng 1", 70, 1);
-
     const insertFeature = db.prepare(
       "INSERT INTO room_features (id, room_id, feature_code, feature_label) VALUES (?, ?, ?, ?)"
     );
+
+    // Core FPT HCMC rooms (Tòa nhà Chính, 6 tầng x 20 phòng = 120 phòng: 101..120 -> 601..620)
+    // Preserve exact fixture IDs (r-101, r-102, r-201, r-202, r-301, r-302) & edge-case capacities
+    insertRoom.run("r-101", "101", "c-1", "Tòa nhà Chính", "Tầng 1", 35, 1);
+    insertRoom.run("r-102", "102", "c-1", "Tòa nhà Chính", "Tầng 1", 39, 1); // Edge case: 39 chỗ (không đủ cho lớp 40)
+    insertRoom.run("r-201", "201", "c-1", "Tòa nhà Chính", "Tầng 2", 40, 1); // Edge case: đúng 40 chỗ
+    insertRoom.run("r-202", "202", "c-1", "Tòa nhà Chính", "Tầng 2", 60, 1);
+    insertRoom.run("r-301", "301", "c-1", "Tòa nhà Chính", "Tầng 3", 80, 0); // Inactive room
+    insertRoom.run("r-302", "302", "c-1", "Tòa nhà Chính", "Tầng 3", 50, 1); // No map asset (for US-21 fallback)
+    // Campus 2 room
+    insertRoom.run("r-c2-101", "NVH.101", "c-2", "Tòa NVH", "Tầng 1", 70, 1);
+
     const featureRows: Array<[string, string, string, string]> = [
       ["rf-1", "r-101", "PROJECTOR", "Máy chiếu"],
       ["rf-2", "r-102", "PROJECTOR", "Máy chiếu"],
@@ -483,9 +531,34 @@ export function seedDatabase(db: DatabaseSync): void {
     ];
     for (const row of featureRows) insertFeature.run(...row);
 
+    // Generate the remaining rooms across all 6 floors (20 rooms per floor: x01..x20 -> 120 rooms total)
+    const coreRoomIds = new Set(["r-101", "r-102", "r-201", "r-202", "r-301", "r-302"]);
+    let featSeq = 100;
+    for (let floor = 1; floor <= 6; floor++) {
+      for (let num = 1; num <= 20; num++) {
+        const code = `${floor}${String(num).padStart(2, "0")}`;
+        const id = `r-${code}`;
+        if (coreRoomIds.has(id)) continue;
+
+        const capacity =
+          num <= 8 ? 35 : num <= 14 ? 45 : num <= 18 ? 60 : 80;
+        insertRoom.run(id, code, "c-1", "Tòa nhà Chính", `Tầng ${floor}`, capacity, 1);
+
+        insertFeature.run(`rf-${featSeq++}`, id, "PROJECTOR", "Máy chiếu");
+        insertFeature.run(`rf-${featSeq++}`, id, "AIR_CONDITIONER", "Điều hòa");
+        insertFeature.run(`rf-${featSeq++}`, id, "WHITEBOARD", "Bảng trắng");
+        if (num >= 10) {
+          insertFeature.run(`rf-${featSeq++}`, id, "AUDIO", "Âm thanh");
+        }
+        if (num >= 17) {
+          insertFeature.run(`rf-${featSeq++}`, id, "COMPUTER_LAB", "Phòng máy tính");
+        }
+      }
+    }
+
     const insertClass = db.prepare("INSERT INTO classes (id, code, name) VALUES (?, ?, ?)");
-    insertClass.run("cls-1", "SE1801", "Kỹ thuật phần mềm 1801");
-    insertClass.run("cls-2", "SE1802", "Kỹ thuật phần mềm 1802");
+    insertClass.run("cls-1", "SWP309.1", "Software Development Project");
+    insertClass.run("cls-2", "PRJ301.1", "Java Web Application Development");
 
     const insertEnroll = db.prepare("INSERT INTO enrollments (id, class_id, student_id) VALUES (?, ?, ?)");
     insertEnroll.run("enr-1", "cls-1", "u-stu-1");
@@ -516,19 +589,144 @@ export function seedDatabase(db: DatabaseSync): void {
     insertMap.run(
       "map-1",
       "c-1",
-      "Tòa A1",
-      "Tầng 2",
-      "/maps/a1-floor2.svg",
-      "Từ cổng chính Cơ sở 1 đi thẳng 50m vào sảnh Tòa A1, lên cầu thang bộ hoặc thang máy lên Tầng 2, rẽ phải hành lang để đến phòng A1.201."
+      "Tòa nhà Chính",
+      "Tầng 1",
+      "/maps/fptu-floor-1.png",
+      "Từ cổng chính Tầng 1 (khu Hồ Sen / Thư viện Đại học FPT TP.HCM) đi dọc hành lang vòng quanh Hồ Sen tới dãy phòng 101–120."
     );
     insertMap.run(
       "map-2",
       "c-1",
-      "Tòa A2",
+      "Tòa nhà Chính",
       "Tầng 2",
-      "/maps/a2-floor2.svg",
-      "Từ sảnh Tòa A1 đi qua cầu nối sang Tòa A2, lên Tầng 2 phòng A2.202."
+      "/maps/fptu-floor-2.jpg",
+      "Từ sảnh thang máy / cầu thang Tầng 2 (khu DVSV 202 & Thư viện) đi dọc hành lang Nam hoặc rẽ phải khu hành lang Đông tới các phòng 201–220."
     );
+    insertMap.run(
+      "map-3",
+      "c-1",
+      "Tòa nhà Chính",
+      "Tầng 3",
+      "/maps/fptu-floor-3.jpg",
+      "Từ thang máy / cầu thang Tầng 3 (khu LUK & Vườn mái) đi dọc hành lang Nam hoặc hành lang Đông tới dãy phòng 301–320."
+    );
+    insertMap.run(
+      "map-4",
+      "c-1",
+      "Tòa nhà Chính",
+      "Tầng 4",
+      "/maps/fptu-floor-4.jpg",
+      "Từ thang máy / cầu thang Tầng 4 (khu Hội trường A & Hội trường B) đi dọc hành lang tới dãy phòng 401–420."
+    );
+    insertMap.run(
+      "map-5",
+      "c-1",
+      "Tòa nhà Chính",
+      "Tầng 5",
+      "/maps/fptu-floor-5.jpg",
+      "Từ thang máy / cầu thang Tầng 5 (khu Vovinam & Hội trường A/B) đi về hành lang Nam hoặc Đông tới dãy phòng 501–520."
+    );
+    insertMap.run(
+      "map-6",
+      "c-1",
+      "Tòa nhà Chính",
+      "Tầng 6",
+      "/maps/fptu-floor-6.jpg",
+      "Từ thang máy / cầu thang Tầng 6 (khu Hội trường A & Vườn mái) đi dọc hành lang Nam / Tây tới dãy phòng 601–620."
+    );
+
+    db.exec("COMMIT");
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+
+  seedAdditionalSubjects(db);
+}
+
+/**
+ * Idempotently seeds additional multi-subject courses, student enrollments, and upcoming sessions
+ * so students & lecturers see a rich realistic schedule across multiple subjects.
+ * Uses only rooms r-102, r-202, r-c2-101 on future dates (2026-12-05..09) to stay conflict-free
+ * with core fixture dates (2026-12-02) and room-deactivation tests on r-101/r-201/r-302.
+ */
+function seedAdditionalSubjects(db: DatabaseSync): void {
+  const hasCoreData = db
+    .prepare("SELECT COUNT(*) as count FROM rooms WHERE id IN ('r-102', 'r-202', 'r-c2-101')")
+    .get() as { count: number };
+  if (hasCoreData.count < 3) return;
+
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const insertClass = db.prepare("INSERT OR IGNORE INTO classes (id, code, name) VALUES (?, ?, ?)");
+    // 12 core FPT University SE courses (clean English names & section codes)
+    insertClass.run("cls-3", "PRF192.1", "Programming Fundamentals");
+    insertClass.run("cls-4", "PRO192.1", "Object-Oriented Programming");
+    insertClass.run("cls-5", "CSD201.1", "Data Structures and Algorithms");
+    insertClass.run("cls-6", "PRJ301.2", "Java Web Application Development");
+    insertClass.run("cls-7", "MAD101.1", "Discrete Mathematics");
+    insertClass.run("cls-8", "MAS291.1", "Statistics and Probability");
+    insertClass.run("cls-9", "DBI202.1", "Introduction to Databases");
+    insertClass.run("cls-10", "CEA201.1", "Computer Organization and Architecture");
+    insertClass.run("cls-11", "OSG202.1", "Operating Systems");
+    insertClass.run("cls-12", "SWP309.2", "Software Development Project");
+    insertClass.run("cls-13", "SWT301.1", "Software Testing");
+    insertClass.run("cls-14", "SWR302.1", "Software Requirements");
+
+    const insertEnroll = db.prepare(
+      "INSERT OR IGNORE INTO enrollments (id, class_id, student_id) VALUES (?, ?, ?)"
+    );
+    // student1: SE1801 + PRF192, PRO192, CSD201, PRJ301, MAD101, DBI202, OSG202, SWT301, SWR302
+    insertEnroll.run("enr-4", "cls-3", "u-stu-1");
+    insertEnroll.run("enr-5", "cls-4", "u-stu-1");
+    insertEnroll.run("enr-6", "cls-5", "u-stu-1");
+    insertEnroll.run("enr-7", "cls-6", "u-stu-1");
+    insertEnroll.run("enr-12", "cls-7", "u-stu-1");
+    insertEnroll.run("enr-13", "cls-9", "u-stu-1");
+    insertEnroll.run("enr-14", "cls-11", "u-stu-1");
+    insertEnroll.run("enr-21", "cls-13", "u-stu-1");
+    insertEnroll.run("enr-22", "cls-14", "u-stu-1");
+    // student2: SE1801 + PRF192, PRO192, MAS291, CEA201, SWP391, SWT301
+    insertEnroll.run("enr-8", "cls-3", "u-stu-2");
+    insertEnroll.run("enr-9", "cls-4", "u-stu-2");
+    insertEnroll.run("enr-15", "cls-8", "u-stu-2");
+    insertEnroll.run("enr-16", "cls-10", "u-stu-2");
+    insertEnroll.run("enr-17", "cls-12", "u-stu-2");
+    insertEnroll.run("enr-23", "cls-13", "u-stu-2");
+    // student3: SE1802 + CSD201, MAD101, MAS291, DBI202, CEA201, OSG202, SWR302 (excluded from cls-1)
+    insertEnroll.run("enr-10", "cls-5", "u-stu-3");
+    insertEnroll.run("enr-11", "cls-7", "u-stu-3");
+    insertEnroll.run("enr-18", "cls-8", "u-stu-3");
+    insertEnroll.run("enr-19", "cls-9", "u-stu-3");
+    insertEnroll.run("enr-20", "cls-10", "u-stu-3");
+    insertEnroll.run("enr-24", "cls-11", "u-stu-3");
+    insertEnroll.run("enr-25", "cls-14", "u-stu-3");
+
+    const hasFloorRooms = (
+      db
+        .prepare("SELECT COUNT(*) as count FROM rooms WHERE id IN ('r-205', 'r-305', 'r-405', 'r-505', 'r-605')")
+        .get() as { count: number }
+    ).count === 5;
+
+    const insertSession = db.prepare(
+      "INSERT OR IGNORE INTO sessions (id, class_id, lecturer_id, room_id, start_time, end_time, version) VALUES (?, ?, ?, ?, ?, ?, 1)"
+    );
+    // FPT standard slots: Slot 1 (07:00-09:15), Slot 2 (09:30-11:45), Slot 3 (12:30-14:45), Slot 4 (15:00-17:15)
+    insertSession.run("ses-5", "cls-3", "u-lec-1", "r-102", "2026-12-05T07:00:00+07:00", "2026-12-05T09:15:00+07:00");
+    insertSession.run("ses-6", "cls-4", "u-lec-2", "r-202", "2026-12-06T12:30:00+07:00", "2026-12-06T14:45:00+07:00");
+    insertSession.run("ses-7", "cls-5", "u-lec-1", "r-202", "2026-12-07T09:30:00+07:00", "2026-12-07T11:45:00+07:00");
+    insertSession.run("ses-8", "cls-6", "u-lec-2", "r-c2-101", "2026-12-08T07:00:00+07:00", "2026-12-08T09:15:00+07:00");
+    insertSession.run("ses-9", "cls-7", "u-lec-1", "r-102", "2026-12-09T12:30:00+07:00", "2026-12-09T14:45:00+07:00");
+
+    if (hasFloorRooms) {
+      insertSession.run("ses-10", "cls-8", "u-lec-2", "r-205", "2026-12-05T09:30:00+07:00", "2026-12-05T11:45:00+07:00");
+      insertSession.run("ses-11", "cls-9", "u-lec-1", "r-305", "2026-12-06T15:00:00+07:00", "2026-12-06T17:15:00+07:00");
+      insertSession.run("ses-12", "cls-10", "u-lec-2", "r-405", "2026-12-08T09:30:00+07:00", "2026-12-08T11:45:00+07:00");
+      insertSession.run("ses-13", "cls-11", "u-lec-1", "r-505", "2026-12-09T07:00:00+07:00", "2026-12-09T09:15:00+07:00");
+      insertSession.run("ses-14", "cls-12", "u-lec-2", "r-605", "2026-12-10T07:00:00+07:00", "2026-12-10T09:15:00+07:00");
+      insertSession.run("ses-15", "cls-13", "u-lec-1", "r-405", "2026-12-11T09:30:00+07:00", "2026-12-11T11:45:00+07:00");
+      insertSession.run("ses-16", "cls-14", "u-lec-2", "r-505", "2026-12-12T15:00:00+07:00", "2026-12-12T17:15:00+07:00");
+    }
 
     db.exec("COMMIT");
   } catch (err) {

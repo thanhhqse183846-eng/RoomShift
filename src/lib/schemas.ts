@@ -8,8 +8,26 @@ export type RequestStatus = z.infer<typeof RequestStatusSchema>;
 
 export const LoginInputSchema = z.object({
   email: z.string().trim().email("Email không hợp lệ"),
-  password: z.string().min(1, "Vui lòng nhập mật khẩu"),
+  password: z.string().min(1, "Vui lòng nhập mật khẩu").max(128, "Mật khẩu tối đa 128 ký tự"),
 });
+
+export const ChangePasswordInputSchema = z
+  .object({
+    currentPassword: z.string().min(1, "Vui lòng nhập mật khẩu hiện tại").max(128, "Mật khẩu hiện tại tối đa 128 ký tự"),
+    newPassword: z
+      .string()
+      .min(6, "Mật khẩu mới cần tối thiểu 6 ký tự")
+      .max(128, "Mật khẩu mới tối đa 128 ký tự"),
+    confirmPassword: z.string().min(1, "Vui lòng xác nhận mật khẩu mới"),
+  })
+  .refine((data) => data.newPassword === data.confirmPassword, {
+    message: "Mật khẩu xác nhận không khớp",
+    path: ["confirmPassword"],
+  })
+  .refine((data) => data.newPassword !== data.currentPassword, {
+    message: "Mật khẩu mới phải khác mật khẩu hiện tại",
+    path: ["newPassword"],
+  });
 
 export const CreateChangeRequestSchema = z.object({
   sessionId: z.string().min(1, "Vui lòng chọn buổi học"),
@@ -40,6 +58,10 @@ export const CoordinatorFilterSchema = z.object({
 
 export const RejectRequestSchema = z.object({
   reason: z.string().trim().min(3, "Vui lòng nhập lý do từ chối").max(500),
+});
+
+export const CancelRequestSchema = z.object({
+  reason: z.string().trim().max(500).optional(),
 });
 
 export const CampusInputSchema = z.object({
