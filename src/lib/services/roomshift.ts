@@ -117,7 +117,8 @@ export function getLecturerSessions(db: DatabaseSync, lecturerId: string) {
 export function createChangeRequest(
   db: DatabaseSync,
   lecturerId: string,
-  input: { sessionId: string; reason: string; studentCount: number; requiredFeatures: string[] }
+  input: { sessionId: string; reason: string; studentCount: number; requiredFeatures: string[] },
+  options?: { referenceNowIso?: string }
 ) {
   const session = db
     .prepare(
@@ -147,24 +148,47 @@ export function createChangeRequest(
     throw new DomainError(403, "Bạn chỉ được tạo yêu cầu cho buổi học được phân công", "FORBIDDEN");
   }
 
-  const existingOpen = db
-    .prepare(
-      "SELECT id, status FROM change_requests WHERE session_id = ? AND status IN ('PENDING', 'NEEDS_REVISION')"
-    )
-    .get(input.sessionId) as { id: string; status: string } | undefined;
-
-  if (existingOpen) {
-    throw new DomainError(
-      409,
-      "Buổi học này đã có yêu cầu đổi phòng đang mở, không thể tạo trùng",
-      "DUPLICATE_OPEN_REQUEST"
-    );
+  // US-05 (POLICY-05): Block past sessions & enforce minimum lead time before session start
+  if (options?.referenceNowIso) {
+    const refMs = Date.parse(options.referenceNowIso);
+    const startMs = Date.parse(session.start_time);
+    if (!Number.isNaN(refMs) && !Number.isNaN(startMs)) {
+      if (startMs <= refMs) {
+        throw new DomainError(
+          409,
+          "Buổi học đã diễn ra hoặc đã bắt đầu, không thể tạo yêu cầu đổi phòng",
+          "SESSION_ALREADY_STARTED"
+        );
+      }
+      const minLeadHours = getMinLeadHours(db);
+      if (minLeadHours > 0 && startMs - refMs < minLeadHours * 3_600_000) {
+        throw new DomainError(
+          409,
+          `Yêu cầu đổi phòng phải gửi trước giờ học tối thiểu ${minLeadHours} giờ`,
+          "LEAD_TIME_NOT_MET"
+        );
+      }
+    }
   }
 
   const reqId = uid("req");
   const ts = nowIso();
   db.exec("BEGIN IMMEDIATE");
   try {
+    // Atomic duplicate-open-request check inside write transaction (US-05 concurrency guard)
+    const existingOpen = db
+      .prepare(
+        "SELECT id, status FROM change_requests WHERE session_id = ? AND status IN ('PENDING', 'NEEDS_REVISION')"
+      )
+      .get(input.sessionId) as { id: string; status: string } | undefined;
+
+    if (existingOpen) {
+      throw new DomainError(
+        409,
+        "Buổi học này đã có yêu cầu đổi phòng đang mở, không thể tạo trùng",
+        "DUPLICATE_OPEN_REQUEST"
+      );
+    }
     db.prepare(
       `INSERT INTO change_requests
        (id, session_id, requester_id, reason, student_count, required_features_json, status, created_at, updated_at, version)
@@ -245,6 +269,9 @@ export interface RequestDetailRow {
   campus_id: string;
   campus_name: string;
   requester_name: string;
+  claimed_by: string | null;
+  claimed_at: string | null;
+  claimed_by_name: string | null;
 }
 
 export function getRequestDetail(
@@ -260,13 +287,15 @@ export function getRequestDetail(
               r.code as current_room_code, r.building as current_building, r.floor as current_floor,
               r.capacity as current_capacity, r.campus_id,
               cp.name as campus_name,
-              u.name as requester_name
+              u.name as requester_name,
+              cu.name as claimed_by_name
        FROM change_requests cr
        JOIN sessions s ON s.id = cr.session_id
        JOIN classes c ON c.id = s.class_id
        JOIN rooms r ON r.id = s.room_id
        JOIN campuses cp ON cp.id = r.campus_id
        JOIN users u ON u.id = cr.requester_id
+       LEFT JOIN users cu ON cu.id = cr.claimed_by
        WHERE cr.id = ?`
     )
     .get(requestId) as RequestDetailRow | undefined;
@@ -472,15 +501,20 @@ export function listCoordinatorRequests(
     .prepare(
       `SELECT cr.*, c.code as class_code, c.name as class_name,
               s.start_time, s.end_time, r.code as current_room_code,
-              cp.id as campus_id, cp.name as campus_name, u.name as requester_name
+              cp.id as campus_id, cp.name as campus_name, u.name as requester_name,
+              cu.name as claimed_by_name
        FROM change_requests cr
        JOIN sessions s ON s.id = cr.session_id
        JOIN classes c ON c.id = s.class_id
        JOIN rooms r ON r.id = s.room_id
        JOIN campuses cp ON cp.id = r.campus_id
        JOIN users u ON u.id = cr.requester_id
+       LEFT JOIN users cu ON cu.id = cr.claimed_by
        ${where}
-       ORDER BY CASE cr.status WHEN 'PENDING' THEN 0 WHEN 'NEEDS_REVISION' THEN 1 ELSE 2 END, cr.created_at ASC`
+       ORDER BY CASE cr.status WHEN 'PENDING' THEN 0 WHEN 'NEEDS_REVISION' THEN 1 ELSE 2 END,
+                julianday(s.start_time) ASC,
+                cr.created_at ASC,
+                cr.id ASC`
     )
     .all(...params);
 }
@@ -587,6 +621,7 @@ export function approveChangeRequest(
     const reqRow = db
       .prepare(
         `SELECT cr.id, cr.requester_id, cr.status, cr.student_count, cr.required_features_json,
+                cr.claimed_by, cu.name as claimed_by_name,
                 s.id as session_id, s.class_id, s.room_id as current_room_id, s.start_time, s.end_time,
                 r.campus_id as current_campus_id, r.code as old_room_code,
                 c.code as class_code
@@ -594,6 +629,7 @@ export function approveChangeRequest(
          JOIN sessions s ON s.id = cr.session_id
          JOIN rooms r ON r.id = s.room_id
          JOIN classes c ON c.id = s.class_id
+         LEFT JOIN users cu ON cu.id = cr.claimed_by
          WHERE cr.id = ?`
       )
       .get(requestId) as
@@ -603,6 +639,8 @@ export function approveChangeRequest(
           status: string;
           student_count: number;
           required_features_json: string;
+          claimed_by: string | null;
+          claimed_by_name: string | null;
           session_id: string;
           class_id: string;
           current_room_id: string;
@@ -616,6 +654,15 @@ export function approveChangeRequest(
 
     if (!reqRow) {
       throw new DomainError(404, "Không tìm thấy yêu cầu", "REQUEST_NOT_FOUND");
+    }
+
+    // US-10: Block overlapping approval if claimed by another coordinator
+    if (reqRow.claimed_by && reqRow.claimed_by !== coordinatorId) {
+      throw new DomainError(
+        409,
+        `Yêu cầu này đang được xử lý bởi ${reqRow.claimed_by_name ?? "điều phối viên khác"}, không thể duyệt chồng`,
+        "CLAIMED_BY_OTHER"
+      );
     }
 
     // Idempotency check: if already APPROVED for the same target room, return cleanly without duplicate RoomChange
@@ -769,7 +816,7 @@ export function approveChangeRequest(
       );
 
       db.prepare(
-        "UPDATE change_requests SET status = 'APPROVED', updated_at = ?, version = version + 1 WHERE id = ?"
+        "UPDATE change_requests SET status = 'APPROVED', claimed_by = NULL, claimed_at = NULL, updated_at = ?, version = version + 1 WHERE id = ?"
       ).run(ts, requestId);
 
       db.prepare(
@@ -820,26 +867,43 @@ export function requestRevision(
   requestId: string,
   comment: string
 ) {
-  const existing = db
-    .prepare(
-      `SELECT cr.id, cr.requester_id, cr.status, c.code as class_code
-       FROM change_requests cr
-       JOIN sessions s ON s.id = cr.session_id
-       JOIN classes c ON c.id = s.class_id
-       WHERE cr.id = ?`
-    )
-    .get(requestId) as { id: string; requester_id: string; status: string; class_code: string } | undefined;
-
-  if (!existing) {
-    throw new DomainError(404, "Không tìm thấy yêu cầu", "REQUEST_NOT_FOUND");
-  }
-  if (existing.status !== "PENDING") {
-    throw new DomainError(409, "Chỉ được yêu cầu bổ sung khi trạng thái là PENDING", "INVALID_STATUS");
-  }
-
   const ts = nowIso();
   db.exec("BEGIN IMMEDIATE");
   try {
+    const existing = db
+      .prepare(
+        `SELECT cr.id, cr.requester_id, cr.status, cr.claimed_by, cu.name as claimed_by_name, c.code as class_code
+         FROM change_requests cr
+         JOIN sessions s ON s.id = cr.session_id
+         JOIN classes c ON c.id = s.class_id
+         LEFT JOIN users cu ON cu.id = cr.claimed_by
+         WHERE cr.id = ?`
+      )
+      .get(requestId) as
+      | {
+          id: string;
+          requester_id: string;
+          status: string;
+          claimed_by: string | null;
+          claimed_by_name: string | null;
+          class_code: string;
+        }
+      | undefined;
+
+    if (!existing) {
+      throw new DomainError(404, "Không tìm thấy yêu cầu", "REQUEST_NOT_FOUND");
+    }
+    if (existing.claimed_by && existing.claimed_by !== coordinatorId) {
+      throw new DomainError(
+        409,
+        `Yêu cầu này đang được xử lý bởi ${existing.claimed_by_name ?? "điều phối viên khác"}, không thể thao tác chồng`,
+        "CLAIMED_BY_OTHER"
+      );
+    }
+    if (existing.status !== "PENDING") {
+      throw new DomainError(409, "Chỉ được yêu cầu bổ sung khi trạng thái là PENDING", "INVALID_STATUS");
+    }
+
     db.prepare(
       "UPDATE change_requests SET status = 'NEEDS_REVISION', updated_at = ?, version = version + 1 WHERE id = ?"
     ).run(ts, requestId);
@@ -882,28 +946,45 @@ export function rejectChangeRequest(
     );
   }
 
-  const existing = db
-    .prepare(
-      `SELECT cr.id, cr.requester_id, cr.status, c.code as class_code
-       FROM change_requests cr
-       JOIN sessions s ON s.id = cr.session_id
-       JOIN classes c ON c.id = s.class_id
-       WHERE cr.id = ?`
-    )
-    .get(requestId) as { id: string; requester_id: string; status: string; class_code: string } | undefined;
-
-  if (!existing) {
-    throw new DomainError(404, "Không tìm thấy yêu cầu", "REQUEST_NOT_FOUND");
-  }
-  if (existing.status !== "PENDING") {
-    throw new DomainError(409, "Chỉ được từ chối yêu cầu ở trạng thái PENDING", "INVALID_STATUS");
-  }
-
   const ts = nowIso();
   db.exec("BEGIN IMMEDIATE");
   try {
+    const existing = db
+      .prepare(
+        `SELECT cr.id, cr.requester_id, cr.status, cr.claimed_by, cu.name as claimed_by_name, c.code as class_code
+         FROM change_requests cr
+         JOIN sessions s ON s.id = cr.session_id
+         JOIN classes c ON c.id = s.class_id
+         LEFT JOIN users cu ON cu.id = cr.claimed_by
+         WHERE cr.id = ?`
+      )
+      .get(requestId) as
+      | {
+          id: string;
+          requester_id: string;
+          status: string;
+          claimed_by: string | null;
+          claimed_by_name: string | null;
+          class_code: string;
+        }
+      | undefined;
+
+    if (!existing) {
+      throw new DomainError(404, "Không tìm thấy yêu cầu", "REQUEST_NOT_FOUND");
+    }
+    if (existing.claimed_by && existing.claimed_by !== coordinatorId) {
+      throw new DomainError(
+        409,
+        `Yêu cầu này đang được xử lý bởi ${existing.claimed_by_name ?? "điều phối viên khác"}, không thể thao tác chồng`,
+        "CLAIMED_BY_OTHER"
+      );
+    }
+    if (existing.status !== "PENDING") {
+      throw new DomainError(409, "Chỉ được từ chối yêu cầu ở trạng thái PENDING", "INVALID_STATUS");
+    }
+
     db.prepare(
-      "UPDATE change_requests SET status = 'REJECTED', updated_at = ?, version = version + 1 WHERE id = ?"
+      "UPDATE change_requests SET status = 'REJECTED', claimed_by = NULL, claimed_at = NULL, updated_at = ?, version = version + 1 WHERE id = ?"
     ).run(ts, requestId);
 
     db.prepare(
@@ -922,6 +1003,127 @@ export function rejectChangeRequest(
     db.exec("COMMIT");
   } catch (err) {
     db.exec("ROLLBACK");
+    throw err;
+  }
+
+  return getRequestDetail(db, requestId, { id: coordinatorId, role: "COORDINATOR" });
+}
+
+// ============================================================================
+// US-10: Coordinator Claim & Release Request
+// ============================================================================
+
+export function claimChangeRequest(
+  db: DatabaseSync,
+  coordinatorId: string,
+  requestId: string
+) {
+  const ts = nowIso();
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const existing = db
+      .prepare(
+        `SELECT cr.id, cr.status, cr.claimed_by, cu.name as claimed_by_name
+         FROM change_requests cr
+         LEFT JOIN users cu ON cu.id = cr.claimed_by
+         WHERE cr.id = ?`
+      )
+      .get(requestId) as
+      | { id: string; status: string; claimed_by: string | null; claimed_by_name: string | null }
+      | undefined;
+
+    if (!existing) {
+      throw new DomainError(404, "Không tìm thấy yêu cầu", "REQUEST_NOT_FOUND");
+    }
+    if (existing.status !== "PENDING" && existing.status !== "NEEDS_REVISION") {
+      throw new DomainError(
+        409,
+        "Chỉ có thể nhận xử lý yêu cầu đang mở (PENDING hoặc NEEDS_REVISION)",
+        "INVALID_STATUS"
+      );
+    }
+    if (existing.claimed_by && existing.claimed_by !== coordinatorId) {
+      throw new DomainError(
+        409,
+        `Yêu cầu đang được xử lý bởi ${existing.claimed_by_name ?? "điều phối viên khác"}`,
+        "ALREADY_CLAIMED"
+      );
+    }
+
+    if (existing.claimed_by !== coordinatorId) {
+      db.prepare(
+        `UPDATE change_requests
+         SET claimed_by = ?, claimed_at = ?, updated_at = ?, version = version + 1
+         WHERE id = ? AND (claimed_by IS NULL OR claimed_by = ?)`
+      ).run(coordinatorId, ts, ts, requestId, coordinatorId);
+
+      db.prepare(
+        "INSERT INTO request_events (id, request_id, actor_id, action, comment, created_at) VALUES (?, ?, ?, 'CLAIMED', ?, ?)"
+      ).run(uid("evt"), requestId, coordinatorId, "Nhận xử lý yêu cầu", ts);
+    }
+
+    db.exec("COMMIT");
+  } catch (err) {
+    try {
+      db.exec("ROLLBACK");
+    } catch {
+      // Ignore if not in transaction
+    }
+    throw err;
+  }
+
+  return getRequestDetail(db, requestId, { id: coordinatorId, role: "COORDINATOR" });
+}
+
+export function releaseChangeRequest(
+  db: DatabaseSync,
+  coordinatorId: string,
+  requestId: string
+) {
+  const ts = nowIso();
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const existing = db
+      .prepare(
+        `SELECT cr.id, cr.status, cr.claimed_by, cu.name as claimed_by_name
+         FROM change_requests cr
+         LEFT JOIN users cu ON cu.id = cr.claimed_by
+         WHERE cr.id = ?`
+      )
+      .get(requestId) as
+      | { id: string; status: string; claimed_by: string | null; claimed_by_name: string | null }
+      | undefined;
+
+    if (!existing) {
+      throw new DomainError(404, "Không tìm thấy yêu cầu", "REQUEST_NOT_FOUND");
+    }
+    if (existing.claimed_by && existing.claimed_by !== coordinatorId) {
+      throw new DomainError(
+        403,
+        `Chỉ ${existing.claimed_by_name ?? "người đang nhận xử lý"} mới có thể trả lại yêu cầu này`,
+        "CLAIMED_BY_OTHER"
+      );
+    }
+
+    if (existing.claimed_by === coordinatorId) {
+      db.prepare(
+        `UPDATE change_requests
+         SET claimed_by = NULL, claimed_at = NULL, updated_at = ?, version = version + 1
+         WHERE id = ? AND claimed_by = ?`
+      ).run(ts, requestId, coordinatorId);
+
+      db.prepare(
+        "INSERT INTO request_events (id, request_id, actor_id, action, comment, created_at) VALUES (?, ?, ?, 'RELEASED', ?, ?)"
+      ).run(uid("evt"), requestId, coordinatorId, "Trả lại yêu cầu để điều phối viên khác nhận xử lý", ts);
+    }
+
+    db.exec("COMMIT");
+  } catch (err) {
+    try {
+      db.exec("ROLLBACK");
+    } catch {
+      // Ignore if not in transaction
+    }
     throw err;
   }
 
@@ -1586,28 +1788,77 @@ export function cancelRoomMaintenance(db: DatabaseSync, maintenanceId: string) {
 }
 
 // ============================================================================
-// US-15: System Settings (Reject Policy Switch)
+// US-05 & US-15: System Settings (Lead Time & Reject Policy Switch)
 // ============================================================================
 
-export function getSystemSettings(db: DatabaseSync): { allowReject: boolean } {
-  const row = db
-    .prepare("SELECT value FROM system_settings WHERE key = 'allow_reject'")
-    .get() as { value: string } | undefined;
+export function getMinLeadHours(db: DatabaseSync): number {
+  const rows = db
+    .prepare("SELECT key, value, value_json FROM system_settings WHERE key IN ('minLeadHours', 'min_lead_hours')")
+    .all() as Array<{ key: string; value: string; value_json: string | null }>;
+
+  const preferred = rows.find((r) => r.key === "minLeadHours") ?? rows[0];
+  if (!preferred) return 2;
+
+  const raw = preferred.value_json ?? preferred.value;
+  try {
+    const parsed = JSON.parse(raw);
+    if (typeof parsed === "number" && Number.isFinite(parsed) && parsed >= 0) {
+      return parsed;
+    }
+  } catch {
+    const n = Number(raw);
+    if (Number.isFinite(n) && n >= 0) return n;
+  }
+  return 2;
+}
+
+export function getSystemSettings(db: DatabaseSync): { allowReject: boolean; minLeadHours: number } {
+  const rows = db
+    .prepare("SELECT key, value, value_json, updated_at FROM system_settings WHERE key IN ('allow_reject', 'allowReject')")
+    .all() as Array<{ key: string; value: string; value_json: string | null; updated_at: string }>;
+
+  let allowReject = true;
+  if (rows.length > 0) {
+    // Prefer the most recently updated key so both Admin (allowReject) and legacy (allow_reject) stay consistent
+    const latest = [...rows].sort((a, b) => (b.updated_at ?? "").localeCompare(a.updated_at ?? ""))[0];
+    if (latest) {
+      const raw = latest.value_json ?? latest.value;
+      allowReject = raw === "true";
+    }
+  }
+
   return {
-    allowReject: row ? row.value === "true" : true,
+    allowReject,
+    minLeadHours: getMinLeadHours(db),
   };
 }
 
 export function updateSystemSettings(
   db: DatabaseSync,
-  input: { allowReject: boolean }
-): { allowReject: boolean } {
+  input: { allowReject?: boolean; minLeadHours?: number }
+): { allowReject: boolean; minLeadHours: number } {
   const ts = nowIso();
-  db.prepare(
-    `INSERT INTO system_settings (key, value, updated_at)
-     VALUES ('allow_reject', ?, ?)
-     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
-  ).run(input.allowReject ? "true" : "false", ts);
+  if (typeof input.allowReject === "boolean") {
+    const serialized = input.allowReject ? "true" : "false";
+    db.prepare(
+      `INSERT INTO system_settings (key, value, value_json, updated_at)
+       VALUES ('allow_reject', ?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, value_json = excluded.value_json, updated_at = excluded.updated_at`
+    ).run(serialized, serialized, ts);
+    db.prepare(
+      `INSERT INTO system_settings (key, value, value_json, updated_at)
+       VALUES ('allowReject', ?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, value_json = excluded.value_json, updated_at = excluded.updated_at`
+    ).run(serialized, serialized, ts);
+  }
+  if (typeof input.minLeadHours === "number" && Number.isFinite(input.minLeadHours) && input.minLeadHours >= 0) {
+    const serialized = String(input.minLeadHours);
+    db.prepare(
+      `INSERT INTO system_settings (key, value, value_json, updated_at)
+       VALUES ('minLeadHours', ?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, value_json = excluded.value_json, updated_at = excluded.updated_at`
+    ).run(serialized, serialized, ts);
+  }
   return getSystemSettings(db);
 }
 
@@ -1713,6 +1964,7 @@ export function reassignApprovedRequest(
     const reqRow = db
       .prepare(
         `SELECT cr.id, cr.requester_id, cr.status, cr.student_count, cr.required_features_json,
+                cr.claimed_by, cu.name as claimed_by_name,
                 s.id as session_id, s.class_id, s.room_id as current_room_id, s.start_time, s.end_time,
                 r.campus_id as current_campus_id, r.code as old_room_code,
                 c.code as class_code
@@ -1720,6 +1972,7 @@ export function reassignApprovedRequest(
          JOIN sessions s ON s.id = cr.session_id
          JOIN rooms r ON r.id = s.room_id
          JOIN classes c ON c.id = s.class_id
+         LEFT JOIN users cu ON cu.id = cr.claimed_by
          WHERE cr.id = ?`
       )
       .get(requestId) as
@@ -1729,6 +1982,8 @@ export function reassignApprovedRequest(
           status: string;
           student_count: number;
           required_features_json: string;
+          claimed_by: string | null;
+          claimed_by_name: string | null;
           session_id: string;
           class_id: string;
           current_room_id: string;
@@ -1742,6 +1997,15 @@ export function reassignApprovedRequest(
 
     if (!reqRow) {
       throw new DomainError(404, "Không tìm thấy yêu cầu", "REQUEST_NOT_FOUND");
+    }
+
+    // US-10: Block overlapping approval if claimed by another coordinator
+    if (reqRow.claimed_by && reqRow.claimed_by !== coordinatorId) {
+      throw new DomainError(
+        409,
+        `Yêu cầu này đang được xử lý bởi ${reqRow.claimed_by_name ?? "điều phối viên khác"}, không thể duyệt chồng`,
+        "CLAIMED_BY_OTHER"
+      );
     }
     if (reqRow.status !== "APPROVED") {
       throw new DomainError(

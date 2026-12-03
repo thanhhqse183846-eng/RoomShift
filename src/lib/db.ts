@@ -170,6 +170,8 @@ export function initSchema(db: DatabaseSync): void {
       student_count INTEGER NOT NULL CHECK (student_count > 0),
       required_features_json TEXT NOT NULL DEFAULT '[]',
       status TEXT NOT NULL CHECK (status IN ('PENDING', 'NEEDS_REVISION', 'APPROVED', 'REJECTED', 'EXPIRED', 'CANCELLED')),
+      claimed_by TEXT REFERENCES users(id),
+      claimed_at TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       version INTEGER NOT NULL DEFAULT 1
@@ -337,6 +339,15 @@ function migrateExistingSchema(db: DatabaseSync): void {
     db.exec("ALTER TABLE campuses ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1");
   }
 
+  // Ensure change_requests has claimed_by & claimed_at columns (US-10)
+  const crCols = db.prepare("PRAGMA table_info(change_requests)").all() as Array<{ name: string }>;
+  if (!crCols.some((c) => c.name === "claimed_by")) {
+    db.exec("ALTER TABLE change_requests ADD COLUMN claimed_by TEXT REFERENCES users(id)");
+  }
+  if (!crCols.some((c) => c.name === "claimed_at")) {
+    db.exec("ALTER TABLE change_requests ADD COLUMN claimed_at TEXT");
+  }
+
   // Upgrade users table CHECK constraint if existing DB lacks 'ADMIN'
   const usersSqlRow = db
     .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'")
@@ -380,6 +391,11 @@ function migrateExistingSchema(db: DatabaseSync): void {
     db.exec("PRAGMA foreign_keys = OFF");
     db.exec("BEGIN IMMEDIATE");
     try {
+      const crCols = db.prepare("PRAGMA table_info(change_requests)").all() as Array<{ name: string }>;
+      const hasClaimedBy = crCols.some((c) => c.name === "claimed_by");
+      const hasClaimedAt = crCols.some((c) => c.name === "claimed_at");
+      const claimedBySelect = hasClaimedBy ? "claimed_by" : "NULL";
+      const claimedAtSelect = hasClaimedAt ? "claimed_at" : "NULL";
       db.exec(`
         CREATE TABLE change_requests_new (
           id TEXT PRIMARY KEY,
@@ -389,12 +405,14 @@ function migrateExistingSchema(db: DatabaseSync): void {
           student_count INTEGER NOT NULL CHECK (student_count > 0),
           required_features_json TEXT NOT NULL DEFAULT '[]',
           status TEXT NOT NULL CHECK (status IN ('PENDING', 'NEEDS_REVISION', 'APPROVED', 'REJECTED', 'EXPIRED', 'CANCELLED')),
+          claimed_by TEXT REFERENCES users(id),
+          claimed_at TEXT,
           created_at TEXT NOT NULL,
           updated_at TEXT NOT NULL,
           version INTEGER NOT NULL DEFAULT 1
         );
-        INSERT INTO change_requests_new (id, session_id, requester_id, reason, student_count, required_features_json, status, created_at, updated_at, version)
-        SELECT id, session_id, requester_id, reason, student_count, required_features_json, status, created_at, updated_at, version FROM change_requests;
+        INSERT INTO change_requests_new (id, session_id, requester_id, reason, student_count, required_features_json, status, claimed_by, claimed_at, created_at, updated_at, version)
+        SELECT id, session_id, requester_id, reason, student_count, required_features_json, status, ${claimedBySelect}, ${claimedAtSelect}, created_at, updated_at, version FROM change_requests;
         DROP TABLE change_requests;
         ALTER TABLE change_requests_new RENAME TO change_requests;
       `);

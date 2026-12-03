@@ -20,6 +20,8 @@ import {
   Search,
   Sparkles,
   TimerOff,
+  UserCheck,
+  UserMinus,
   Users,
   X,
 } from "lucide-react";
@@ -48,6 +50,9 @@ interface CoordRequest {
   student_count: number;
   required_features_json: string;
   status: string;
+  claimed_by?: string | null;
+  claimed_at?: string | null;
+  claimed_by_name?: string | null;
 }
 
 interface CoordRequestDetail extends CoordRequest {
@@ -132,9 +137,10 @@ export function CoordinatorDashboard({
   const [revisionComment, setRevisionComment] = useState("");
   const [rejectReason, setRejectReason] = useState("");
 
-  // US-15 policy flag, US-16 expire sweep, US-17 reassign mode
+  // US-15 policy flag, US-16 expire sweep, US-17 reassign mode, US-10 claim/release
   const [allowReject, setAllowReject] = useState(true);
   const [expiring, setExpiring] = useState(false);
+  const [claimingId, setClaimingId] = useState<string | null>(null);
   const [reassignMode, setReassignMode] = useState(false);
   const [reassignReason, setReassignReason] = useState("");
 
@@ -351,6 +357,65 @@ export function CoordinatorDashboard({
     const data = await res.json();
     if (data.request) {
       await openWorkbench(data.request);
+    }
+  }
+
+  async function handleClaim(reqId: string) {
+    setClaimingId(reqId);
+    setActionError(null);
+    try {
+      const res = await fetch(`/api/coordinator/requests/${reqId}/claim`, { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) {
+        setActionError(data.error ?? "Không thể nhận xử lý yêu cầu");
+        return;
+      }
+      if (data.request) {
+        setReqDetail(data.request);
+        setActiveReq((prev) =>
+          prev && prev.id === reqId
+            ? {
+                ...prev,
+                claimed_by: data.request.claimed_by,
+                claimed_at: data.request.claimed_at,
+                claimed_by_name: data.request.claimed_by_name,
+              }
+            : prev
+        );
+      }
+      setToast("Đã nhận xử lý yêu cầu — các điều phối viên khác sẽ thấy trạng thái đang xử lý của bạn.");
+      await loadRequests();
+    } catch {
+      setActionError("Lỗi kết nối khi nhận xử lý yêu cầu");
+    } finally {
+      setClaimingId(null);
+    }
+  }
+
+  async function handleRelease(reqId: string) {
+    setClaimingId(reqId);
+    setActionError(null);
+    try {
+      const res = await fetch(`/api/coordinator/requests/${reqId}/release`, { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) {
+        setActionError(data.error ?? "Không thể trả lại yêu cầu");
+        return;
+      }
+      if (data.request) {
+        setReqDetail(data.request);
+        setActiveReq((prev) =>
+          prev && prev.id === reqId
+            ? { ...prev, claimed_by: null, claimed_at: null, claimed_by_name: null }
+            : prev
+        );
+      }
+      setToast("Đã trả lại yêu cầu — điều phối viên khác có thể nhận xử lý.");
+      await loadRequests();
+    } catch {
+      setActionError("Lỗi kết nối khi trả lại yêu cầu");
+    } finally {
+      setClaimingId(null);
     }
   }
 
@@ -775,6 +840,31 @@ export function CoordinatorDashboard({
                             {req.class_name}
                           </span>
                           <StatusBadge status={req.status} />
+                          {req.claimed_by && (
+                            <span
+                              className="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold"
+                              style={
+                                req.claimed_by === user.id
+                                  ? {
+                                      backgroundColor: "var(--rs-cyan-soft)",
+                                      borderColor: "var(--rs-cyan-border)",
+                                      color: "var(--rs-cyan)",
+                                    }
+                                  : {
+                                      backgroundColor: "var(--rs-amber-soft)",
+                                      borderColor: "var(--rs-amber-border)",
+                                      color: "var(--rs-amber)",
+                                    }
+                              }
+                            >
+                              <UserCheck className="h-3 w-3" aria-hidden="true" />
+                              <span>
+                                {req.claimed_by === user.id
+                                  ? "Bạn đang xử lý"
+                                  : `Đang xử lý bởi ${req.claimed_by_name ?? "điều phối viên khác"}`}
+                              </span>
+                            </span>
+                          )}
                         </div>
 
                         <p className="text-sm" style={{ color: "var(--rs-text-secondary)" }}>
@@ -898,7 +988,7 @@ export function CoordinatorDashboard({
                 >
                   Đóng
                 </button>
-                {selectedRoom && activeReq.status === "PENDING" && (
+                {selectedRoom && activeReq.status === "PENDING" && !(activeReq.claimed_by && activeReq.claimed_by !== user.id) && (
                   <button
                     type="button"
                     disabled={submitting}
@@ -929,8 +1019,73 @@ export function CoordinatorDashboard({
       >
         {activeReq && (
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-            {/* Left Column: Request Dossier + Revision/Reject Actions + Audit Timeline */}
+            {/* Left Column: Request Dossier + Claim/Release + Revision/Reject Actions + Audit Timeline */}
             <div className="space-y-4 lg:col-span-5">
+              {/* US-10 Claim / Release Lock Banner */}
+              {(activeReq.status === "PENDING" || activeReq.status === "NEEDS_REVISION") && (
+                <div
+                  className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border p-3.5"
+                  style={
+                    activeReq.claimed_by && activeReq.claimed_by !== user.id
+                      ? {
+                          backgroundColor: "var(--rs-amber-soft)",
+                          borderColor: "var(--rs-amber-border)",
+                          color: "var(--rs-amber)",
+                        }
+                      : activeReq.claimed_by === user.id
+                        ? {
+                            backgroundColor: "var(--rs-cyan-soft)",
+                            borderColor: "var(--rs-cyan-border)",
+                            color: "var(--rs-cyan)",
+                          }
+                        : {
+                            backgroundColor: "var(--rs-surface-2)",
+                            borderColor: "var(--rs-border)",
+                            color: "var(--rs-text-secondary)",
+                          }
+                  }
+                >
+                  <div className="flex items-center gap-2 text-xs font-semibold">
+                    <UserCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>
+                      {activeReq.claimed_by && activeReq.claimed_by !== user.id
+                        ? `Đang xử lý bởi ${activeReq.claimed_by_name ?? "điều phối viên khác"} — không thể duyệt chồng`
+                        : activeReq.claimed_by === user.id
+                          ? "Bạn đang nhận xử lý yêu cầu này"
+                          : "Chưa có ai nhận xử lý yêu cầu này"}
+                    </span>
+                  </div>
+                  {!activeReq.claimed_by && (
+                    <button
+                      type="button"
+                      disabled={claimingId === activeReq.id}
+                      onClick={() => void handleClaim(activeReq.id)}
+                      className="inline-flex min-h-8 items-center gap-1.5 rounded-xl px-3 py-1 text-xs font-bold text-white transition-all hover:brightness-110 disabled:opacity-60"
+                      style={{ backgroundColor: "var(--rs-primary)" }}
+                    >
+                      <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{claimingId === activeReq.id ? "Đang nhận..." : "Nhận xử lý"}</span>
+                    </button>
+                  )}
+                  {activeReq.claimed_by === user.id && (
+                    <button
+                      type="button"
+                      disabled={claimingId === activeReq.id}
+                      onClick={() => void handleRelease(activeReq.id)}
+                      className="inline-flex min-h-8 items-center gap-1.5 rounded-xl border px-3 py-1 text-xs font-bold transition-opacity hover:opacity-90 disabled:opacity-60"
+                      style={{
+                        backgroundColor: "var(--rs-surface)",
+                        borderColor: "var(--rs-cyan-border)",
+                        color: "var(--rs-cyan)",
+                      }}
+                    >
+                      <UserMinus className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{claimingId === activeReq.id ? "Đang trả..." : "Trả lại"}</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
               <div
                 className="space-y-3 rounded-2xl border p-4"
                 style={{ backgroundColor: "var(--rs-surface-2)", borderColor: "var(--rs-border)" }}
@@ -1073,7 +1228,7 @@ export function CoordinatorDashboard({
               )}
 
               {/* Revision & Policy-Controlled Reject Controls (US-14 & US-15) */}
-              {activeReq.status === "PENDING" && (
+              {activeReq.status === "PENDING" && !(activeReq.claimed_by && activeReq.claimed_by !== user.id) && (
                 <div
                   className="space-y-3 rounded-2xl border p-4"
                   style={{ backgroundColor: "var(--rs-surface-2)", borderColor: "var(--rs-border)" }}
