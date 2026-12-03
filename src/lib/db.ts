@@ -378,16 +378,14 @@ function migrateExistingSchema(db: DatabaseSync): void {
     }
   }
 
-  // Upgrade change_requests table CHECK constraint if existing DB lacks 'REJECTED', 'EXPIRED', or 'CANCELLED'
+  // Upgrade status constraints while preserving claims, child records and custom indexes.
   const crSqlRow = db
     .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'change_requests'")
     .get() as { sql?: string } | undefined;
-  if (
-    crSqlRow?.sql &&
-    (!crSqlRow.sql.includes("'REJECTED'") ||
-      !crSqlRow.sql.includes("'EXPIRED'") ||
-      !crSqlRow.sql.includes("'CANCELLED'"))
-  ) {
+  if (crSqlRow?.sql && ["'REJECTED'", "'EXPIRED'", "'CANCELLED'"].some((status) => !crSqlRow.sql!.includes(status))) {
+    const dependents = db.prepare(
+      "SELECT sql FROM sqlite_master WHERE tbl_name = 'change_requests' AND type IN ('index', 'trigger') AND sql IS NOT NULL"
+    ).all() as Array<{ sql: string }>;
     db.exec("PRAGMA foreign_keys = OFF");
     db.exec("BEGIN IMMEDIATE");
     try {
@@ -411,11 +409,12 @@ function migrateExistingSchema(db: DatabaseSync): void {
           updated_at TEXT NOT NULL,
           version INTEGER NOT NULL DEFAULT 1
         );
-        INSERT INTO change_requests_new (id, session_id, requester_id, reason, student_count, required_features_json, status, claimed_by, claimed_at, created_at, updated_at, version)
-        SELECT id, session_id, requester_id, reason, student_count, required_features_json, status, ${claimedBySelect}, ${claimedAtSelect}, created_at, updated_at, version FROM change_requests ORDER BY rowid ASC;
+        INSERT INTO change_requests_new (rowid, id, session_id, requester_id, reason, student_count, required_features_json, status, claimed_by, claimed_at, created_at, updated_at, version)
+        SELECT rowid, id, session_id, requester_id, reason, student_count, required_features_json, status, ${claimedBySelect}, ${claimedAtSelect}, created_at, updated_at, version FROM change_requests;
         DROP TABLE change_requests;
         ALTER TABLE change_requests_new RENAME TO change_requests;
       `);
+      for (const { sql } of dependents) db.exec(sql);
       db.exec("COMMIT");
     } catch (err) {
       db.exec("ROLLBACK");
@@ -569,13 +568,20 @@ export function seedDatabase(db: DatabaseSync): void {
     const insertSession = db.prepare(
       "INSERT INTO sessions (id, class_id, lecturer_id, room_id, start_time, end_time, version) VALUES (?, ?, ?, ?, ?, ?, 1)"
     );
-    // Use fixed ISO dates for predictable filtering & testing
-    insertSession.run("ses-1", "cls-1", "u-lec-1", "r-101", "2026-12-02T07:30:00+07:00", "2026-12-02T09:30:00+07:00");
-    insertSession.run("ses-2", "cls-2", "u-lec-2", "r-102", "2026-12-02T07:30:00+07:00", "2026-12-02T09:30:00+07:00");
+    // Fresh demos remain usable within the submission policy. Existing schedules are untouched.
+    const dayMs = 86_400_000;
+    let demoDayMs = Date.now() + 7 * 3_600_000 + dayMs;
+    let demoDate = new Date(demoDayMs).toISOString().slice(0, 10);
+    if (Date.parse(`${demoDate}T07:30:00+07:00`) - Date.now() < 12 * 3_600_000) {
+      demoDayMs += dayMs;
+      demoDate = new Date(demoDayMs).toISOString().slice(0, 10);
+    }
+    insertSession.run("ses-1", "cls-1", "u-lec-1", "r-101", `${demoDate}T07:30:00+07:00`, `${demoDate}T09:30:00+07:00`);
+    insertSession.run("ses-2", "cls-2", "u-lec-2", "r-102", `${demoDate}T07:30:00+07:00`, `${demoDate}T09:30:00+07:00`);
     // Adjacent back-to-back session in r-201 (09:30 - 11:30) -> NOT overlapping with 07:30 - 09:30!
-    insertSession.run("ses-3", "cls-1", "u-lec-1", "r-201", "2026-12-02T09:30:00+07:00", "2026-12-02T11:30:00+07:00");
+    insertSession.run("ses-3", "cls-1", "u-lec-1", "r-201", `${demoDate}T09:30:00+07:00`, `${demoDate}T11:30:00+07:00`);
     // Session occupying r-202 during 08:00 - 10:00 -> overlaps with 07:30 - 09:30
-    insertSession.run("ses-4", "cls-2", "u-lec-2", "r-202", "2026-12-02T08:00:00+07:00", "2026-12-02T10:00:00+07:00");
+    insertSession.run("ses-4", "cls-2", "u-lec-2", "r-202", `${demoDate}T08:00:00+07:00`, `${demoDate}T10:00:00+07:00`);
 
     const insertMap = db.prepare(
       "INSERT INTO map_assets (id, campus_id, building, floor, svg_or_image_url, directions_text) VALUES (?, ?, ?, ?, ?, ?)"
@@ -641,8 +647,8 @@ export function seedDatabase(db: DatabaseSync): void {
 /**
  * Idempotently seeds additional multi-subject courses, student enrollments, and upcoming sessions
  * so students & lecturers see a rich realistic schedule across multiple subjects.
- * Uses only rooms r-102, r-202, r-c2-101 on future dates (2026-12-05..09) to stay conflict-free
- * with core fixture dates (2026-12-02) and room-deactivation tests on r-101/r-201/r-302.
+ * Additional sessions start three days after the core demo date. INSERT OR IGNORE
+ * preserves schedules that already exist when upgrading a database.
  */
 function seedAdditionalSubjects(db: DatabaseSync): void {
   const hasCoreData = db
@@ -705,21 +711,25 @@ function seedAdditionalSubjects(db: DatabaseSync): void {
     const insertSession = db.prepare(
       "INSERT OR IGNORE INTO sessions (id, class_id, lecturer_id, room_id, start_time, end_time, version) VALUES (?, ?, ?, ?, ?, ?, 1)"
     );
+    const core = db.prepare("SELECT start_time FROM sessions WHERE id = 'ses-1'").get() as { start_time: string } | undefined;
+    const baseDay = Date.parse(`${core?.start_time.slice(0, 10) ?? new Date().toISOString().slice(0, 10)}T00:00:00Z`);
+    const slot = (dayOffset: number, time: string) =>
+      `${new Date(baseDay + dayOffset * 86_400_000).toISOString().slice(0, 10)}T${time}:00+07:00`;
     // FPT standard slots: Slot 1 (07:00-09:15), Slot 2 (09:30-11:45), Slot 3 (12:30-14:45), Slot 4 (15:00-17:15)
-    insertSession.run("ses-5", "cls-3", "u-lec-1", "r-102", "2026-12-05T07:00:00+07:00", "2026-12-05T09:15:00+07:00");
-    insertSession.run("ses-6", "cls-4", "u-lec-2", "r-202", "2026-12-06T12:30:00+07:00", "2026-12-06T14:45:00+07:00");
-    insertSession.run("ses-7", "cls-5", "u-lec-1", "r-202", "2026-12-07T09:30:00+07:00", "2026-12-07T11:45:00+07:00");
-    insertSession.run("ses-8", "cls-6", "u-lec-2", "r-c2-101", "2026-12-08T07:00:00+07:00", "2026-12-08T09:15:00+07:00");
-    insertSession.run("ses-9", "cls-7", "u-lec-1", "r-102", "2026-12-09T12:30:00+07:00", "2026-12-09T14:45:00+07:00");
+    insertSession.run("ses-5", "cls-3", "u-lec-1", "r-102", slot(3, "07:00"), slot(3, "09:15"));
+    insertSession.run("ses-6", "cls-4", "u-lec-2", "r-202", slot(4, "12:30"), slot(4, "14:45"));
+    insertSession.run("ses-7", "cls-5", "u-lec-1", "r-202", slot(5, "09:30"), slot(5, "11:45"));
+    insertSession.run("ses-8", "cls-6", "u-lec-2", "r-c2-101", slot(6, "07:00"), slot(6, "09:15"));
+    insertSession.run("ses-9", "cls-7", "u-lec-1", "r-102", slot(7, "12:30"), slot(7, "14:45"));
 
     if (hasFloorRooms) {
-      insertSession.run("ses-10", "cls-8", "u-lec-2", "r-205", "2026-12-05T09:30:00+07:00", "2026-12-05T11:45:00+07:00");
-      insertSession.run("ses-11", "cls-9", "u-lec-1", "r-305", "2026-12-06T15:00:00+07:00", "2026-12-06T17:15:00+07:00");
-      insertSession.run("ses-12", "cls-10", "u-lec-2", "r-405", "2026-12-08T09:30:00+07:00", "2026-12-08T11:45:00+07:00");
-      insertSession.run("ses-13", "cls-11", "u-lec-1", "r-505", "2026-12-09T07:00:00+07:00", "2026-12-09T09:15:00+07:00");
-      insertSession.run("ses-14", "cls-12", "u-lec-2", "r-605", "2026-12-10T07:00:00+07:00", "2026-12-10T09:15:00+07:00");
-      insertSession.run("ses-15", "cls-13", "u-lec-1", "r-405", "2026-12-11T09:30:00+07:00", "2026-12-11T11:45:00+07:00");
-      insertSession.run("ses-16", "cls-14", "u-lec-2", "r-505", "2026-12-12T15:00:00+07:00", "2026-12-12T17:15:00+07:00");
+      insertSession.run("ses-10", "cls-8", "u-lec-2", "r-205", slot(3, "09:30"), slot(3, "11:45"));
+      insertSession.run("ses-11", "cls-9", "u-lec-1", "r-305", slot(4, "15:00"), slot(4, "17:15"));
+      insertSession.run("ses-12", "cls-10", "u-lec-2", "r-405", slot(6, "09:30"), slot(6, "11:45"));
+      insertSession.run("ses-13", "cls-11", "u-lec-1", "r-505", slot(7, "07:00"), slot(7, "09:15"));
+      insertSession.run("ses-14", "cls-12", "u-lec-2", "r-605", slot(8, "07:00"), slot(8, "09:15"));
+      insertSession.run("ses-15", "cls-13", "u-lec-1", "r-405", slot(9, "09:30"), slot(9, "11:45"));
+      insertSession.run("ses-16", "cls-14", "u-lec-2", "r-505", slot(10, "15:00"), slot(10, "17:15"));
     }
 
     db.exec("COMMIT");

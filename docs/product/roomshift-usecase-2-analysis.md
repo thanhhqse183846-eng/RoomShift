@@ -2,6 +2,8 @@
 
 **Ngày:** 2026-12-02
 **Trạng thái:** draft — phân tích backlog, chưa phải phê duyệt thay đổi chính sách.
+
+**Cập nhật 2026-12-03:** Theo yêu cầu thực hiện dòng 7–12 của Project, triển khai US-05–US-10 với hạn tạo mới 12 tiếng và quyền rút theo US-07. Xem [hồ sơ nghiệm thu](../qa/usecase-05-10-acceptance.md); các ghi nhận draft ban đầu được đối chiếu với quyết định triển khai bên dưới.
 **Owner:** T1 (BA/PO), phối hợp FE, BE1, BE2, T2.
 **Nguồn:** [Bản nguồn được lưu cùng repository](sources/usecase_2.md).
 **Baseline:** [SRS 3.0](roomshift-srs-3.0.md), đặc biệt mục 5 về chính sách đã xác nhận.
@@ -23,7 +25,7 @@ Giảng viên cần đổi phòng cho một buổi học khi phòng hiện tại
 
 | Actor | Chức năng trong nguồn | Giới hạn |
 |---|---|---|
-| Giảng viên (`LECTURER`) | US-03, 05–08: lịch giảng, gửi, xem lịch sử, đề xuất rút, bổ sung yêu cầu | Chỉ buổi học/yêu cầu của mình; US-07 đang xung đột chính sách, chưa đưa vào triển khai |
+| Giảng viên (`LECTURER`) | US-03, 05–08: lịch giảng, gửi, xem lịch sử, rút, bổ sung yêu cầu | Chỉ buổi học/yêu cầu của mình; rút khi PENDING/NEEDS_REVISION theo cập nhật US-07 |
 | Điều phối viên (`COORDINATOR`) | US-09–15, 17: lọc yêu cầu, claim/trả claim, tra/xếp hạng phòng, duyệt, yêu cầu bổ sung, từ chối tùy cấu hình, đổi lại sau duyệt | Phụ trách toàn trường theo baseline; quyền claim không thay thế kiểm tra trùng lịch trong transaction |
 | Sinh viên (`STUDENT`) | US-04, 18, 20–21: lịch học, thông báo/đã đọc, phòng cũ–mới, sơ đồ | Chỉ lớp đã đăng ký; đích chỉ đường luôn là phòng hiện hành |
 | Admin (`ADMIN`) | US-22–29: danh mục, bảo trì, học vụ, nhập dữ liệu, tài khoản/vai trò, cấu hình, thống kê, audit/retry | Không mặc nhiên có quyền duyệt; không cấp quyền điều phối qua việc gọi API quản trị |
@@ -46,7 +48,7 @@ Giữ nguyên MoSCoW, sprint và SP của từng story trong nguồn. Không đ�
 | P0-06: Gửi và đọc thông báo | US-18 | Đúng lớp nhận thông báo; đọc từng cái/tất cả; mở đúng buổi học |
 | P0-07: Kiểm tra phòng hiện hành | US-04, 20 | Sinh viên thấy phòng mới và thông tin lần đổi áp dụng cho buổi đó |
 
-US-22, 24–26 vẫn là Must ở Sprint 4 theo nguồn, thuộc giai đoạn quản trị sau luồng cốt lõi. US-07 giữ Must của nguồn nhưng tạm chặn bởi POLICY-01. US-10, 15–16, 19, 23, 27 là Should; US-17, 21, 28–29 là Could. Không loại bỏ sơ đồ/analytics khỏi phạm vi 3.0 đã mô tả trong baseline; chỉ ghi nhận nguồn mới dự kiến triển khai muộn hơn.
+US-22, 24–26 vẫn là Must ở Sprint 4 theo nguồn, thuộc giai đoạn quản trị sau luồng cốt lõi. US-07 giữ Must của nguồn và được đưa vào đợt triển khai theo cập nhật POLICY-01. US-10, 15–16, 19, 23, 27 là Should; US-17, 21, 28–29 là Could. Không loại bỏ sơ đồ/analytics khỏi phạm vi 3.0 đã mô tả trong baseline; chỉ ghi nhận nguồn mới dự kiến triển khai muộn hơn.
 
 Ngoài phạm vi: tự xếp thời khóa biểu toàn trường, đổi cơ sở, đổi giảng viên/ngày/giờ bằng thao tác đổi phòng, định vị trong nhà realtime, thanh toán và tích hợp ERP chưa có chuẩn API.
 
@@ -54,13 +56,13 @@ Ngoài phạm vi: tự xếp thời khóa biểu toàn trường, đổi cơ s�
 
 | Mã | Vấn đề | Cách xử lý trong bản draft |
 |---|---|---|
-| POLICY-01 | US-07 cho giảng viên rút yêu cầu; baseline mục 5.1 xác nhận không tự hủy | Giữ nguyên chính sách baseline. Bảo toàn AC nguồn trong backlog, đánh dấu US-07 `blocked-policy`; chưa coi `CANCELLED` là trạng thái được chấp nhận. T1/PO cần ghi nhận quyết định thay thế nếu đổi chính sách |
+| POLICY-01 | US-07 cho giảng viên rút yêu cầu, khác baseline ban đầu | Người dùng yêu cầu triển khai US-07 trong phạm vi dòng 7–12: cho chủ yêu cầu rút khi PENDING/NEEDS_REVISION, chuyển CANCELLED, chặn APPROVED. Đây là quyết định triển khai đã ghi nhận, không phải sign-off mới của trường |
 | POLICY-02 | Nguồn dùng `NEED_INFO`; baseline dùng `NEEDS_REVISION` | Dùng `NEEDS_REVISION` trong bản phân tích như tên nghiệp vụ chuẩn; ghi `NEED_INFO` là thuật ngữ nguồn. Không tự thêm enum/API alias hoặc migration |
 | POLICY-03 | US-16 thêm `EXPIRED`, US-15 có `REJECTED` | `REJECTED` chỉ dùng khi cấu hình bật theo baseline. `EXPIRED` là đề xuất mới, cần chốt thời điểm chạy và chuyển trạng thái; chưa coi là đã triển khai |
 | POLICY-04 | US-02 chỉ yêu cầu seed 3 vai trò, nhưng US-26 và Epic 7 cần Admin | Đề xuất bộ seed nghiệm thu bổ sung tài khoản Admin riêng; không cấp quyền duyệt cho Admin |
-| POLICY-05 | US-05/27 yêu cầu hạn tối thiểu nhưng không có giá trị | T1/PO xác định số phút và điều kiện tại đúng ngưỡng. Không tự áp giá trị làm chính sách trường |
+| POLICY-05 | Hạn tối thiểu trước khi tạo yêu cầu | Người dùng trả lời “12 tiếng”; dùng thời gian server, chấp nhận đúng ngưỡng, trả lỗi nếu còn dưới 12 tiếng. Tham số mặc định 12 giờ |
 | POLICY-06 | Nguồn nêu vừa sức chứa, đủ thiết bị, cùng cơ sở như tiêu chí xếp hạng | Cùng cơ sở/đủ thiết bị là điều kiện bắt buộc. Giữ baseline: best-fit sức chứa trước, cùng tòa sau; thêm khóa phân xử ổn định khi bằng điểm là đề xuất kỹ thuật |
-| POLICY-07 | US-10 claim, US-16 hết hạn có thể cạnh tranh với US-13 | Đề xuất chuyển trạng thái nguyên tử, một người giữ claim, không approve yêu cầu đã rút/hết hạn/từ chối. Cần chốt quyền override và thời hạn claim |
+| POLICY-07 | Claim và các thao tác xử lý đồng thời | Phạm vi US-10 dùng nhận/trả thủ công, chủ claim kiểm soát duyệt/bổ sung/release. Khóa dòng yêu cầu bảo vệ claim/rút/duyệt; các chính sách tự hết hạn thuộc US-16 |
 | POLICY-08 | US-23 cảnh báo bảo trì trùng lịch nhưng chưa nêu cho lưu hay chặn | Đề xuất chưa cho tạo xung đột mới khi chưa giải quyết buổi bị ảnh hưởng; đây là giả định chờ xác nhận, không phải quyết định |
 | POLICY-09 | US-25 chưa xác định atomic cả file hay cho phép nhập dòng hợp lệ | Cần chốt chính sách commit; không nhập im lặng dữ liệu lỗi. Preview phải liệt kê lỗi theo dòng và commit kiểm tra lại ràng buộc |
 | POLICY-10 | US-17 tên “thu hồi” nhưng AC chỉ mô tả đổi sang phòng khác | Giới hạn draft theo AC: một lần đổi mới có kiểm tra và thông báo mới; chưa suy ra quyền hoàn tác tùy ý hoặc sửa lịch sử cũ |
@@ -76,13 +78,16 @@ stateDiagram-v2
     [*] --> PENDING: Giảng viên gửi hợp lệ
     PENDING --> NEEDS_REVISION: Điều phối viên yêu cầu bổ sung và nêu lý do
     NEEDS_REVISION --> PENDING: Giảng viên bổ sung và gửi lại
+    PENDING --> CANCELLED: Chủ yêu cầu rút
+    NEEDS_REVISION --> CANCELLED: Chủ yêu cầu rút
     PENDING --> APPROVED: Điều phối viên duyệt phòng hợp lệ
     PENDING --> REJECTED: Chỉ khi cấu hình trường bật, có lý do
     APPROVED --> [*]
+    CANCELLED --> [*]
     REJECTED --> [*]
 ```
 
-`CANCELLED` (US-07) và `EXPIRED` (US-16) là nhánh đề xuất, chưa đưa vào sơ đồ baseline. US-16 cần xác định “đã qua” là `startAt` hay `endAt`; việc cấm duyệt sau khi buổi bắt đầu vẫn phải kiểm tra ngay ở API duyệt. Quyền tạo yêu cầu sau khi yêu cầu cũ kết thúc cũng cần xác định riêng.
+`CANCELLED` được bổ sung trong US-07; sau khi rút có thể tạo lại nếu còn đủ hạn 12 tiếng và chưa có yêu cầu mở khác. `EXPIRED` (US-16) vẫn là nhánh đề xuất; US-16 cần xác định “đã qua” là `startAt` hay `endAt`. API duyệt kiểm tra buổi học chưa bắt đầu.
 
 US-17 không sửa trực tiếp yêu cầu `APPROVED`: cần đặc tả giao dịch đổi phòng tiếp theo, giữ nguyên lịch sử và liên kết với lần đổi trước nếu được đưa vào triển khai.
 
@@ -105,9 +110,9 @@ Phụ thuộc quan trọng:
 - US-08/14 tạo vòng bổ sung; kiểm thử end-to-end của lát cắt này cần cả hai phía.
 - US-11/13 cần dữ liệu bảo trì; UI quản lý bảo trì ở Sprint 4 không được làm bộ lọc bảo trì Sprint 2 trở thành giả lập. Có thể seed dữ liệu bảo trì từ sớm.
 - US-15 phụ thuộc công tắc US-27 dự kiến Sprint 4. Nếu triển khai Sprint 3, cần cấu hình backend tối thiểu trước; mặc định baseline không mở quyền ngoài cấu hình.
-- US-05 cần hạn tối thiểu trước Sprint 1, dù UI cấu hình ở Sprint 4. Chốt tham số trước khi nghiệm thu US-05.
+- US-05 dùng hạn 12 tiếng đã chốt; cấu hình backend có trước UI cấu hình Sprint 4.
 - Thông báo cho GV/điều phối viên ở US-08/14/16 và thông báo cho GV ở US-13 phụ thuộc một phần US-19 (Should). Cần nâng phần thông báo bắt buộc vào các story tương ứng hoặc chốt lại mức ưu tiên; không bỏ AC Must vì US-19 là Should.
-- US-07 báo người đang nhận xử lý nhưng US-10 chỉ là Should. Không có claim thì phải định nghĩa đích nhận; story vẫn bị chặn bởi POLICY-01.
+- US-07 và US-10 được thực hiện cùng đợt; khi rút, báo người đang nhận xử lý nếu có. Khi gửi lại, báo chủ claim hoặc các điều phối viên nếu chưa có claim.
 - US-13 có 13 SP và rủi ro đồng thời cao: đề xuất tách hạng mục kỹ thuật kiểm tra điều kiện/giao dịch, cập nhật lịch/audit, kiểm thử tranh chấp; giữ nguyên một ID nghiệp vụ và SP nguồn cho đến planning.
 
 ## 7. Acceptance criteria bổ sung để kiểm chứng
@@ -133,7 +138,7 @@ AC gốc được giữ nguyên trong [backlog chi tiết](roomshift-usecase-2-b
 | US-25 | File lặp không tạo trùng; lỗi định dạng/thiếu trường/trùng khóa báo đúng dòng. Dữ liệu đổi sau preview phải được kiểm tra lại khi commit |
 | US-28/29 | Báo cáo theo quyền; audit ghi actor, hành động, thời điểm. Retry thông báo bị giới hạn cho Admin và không tạo lần đổi phòng mới |
 
-T2 chuẩn bị tối thiểu happy path, biên và phân quyền cho từng story; T1/BA/PO duyệt nghiệp vụ. Chưa chạy test ứng dụng trong thay đổi tài liệu này; mọi kết quả nghiệm thu backlog mới là **Not run** cho đến khi có bằng chứng theo story.
+T2 chuẩn bị tối thiểu happy path, biên và phân quyền cho từng story; T1/BA/PO duyệt nghiệp vụ. Bằng chứng thực thi của US-05–US-10 được ghi riêng trong [hồ sơ nghiệm thu](../qa/usecase-05-10-acceptance.md); các story khác giữ trạng thái theo bằng chứng tương ứng.
 
 ## 8. Truy vết và gói đồng bộ GitHub
 
@@ -147,6 +152,6 @@ T2 chuẩn bị tối thiểu happy path, biên và phân quyền cho từng sto
 
 ## 9. Các quyết định giữ nguyên và giả định mở
 
-Giữ các chính sách đã ghi nhận tại mục 5 của SRS baseline: không tự hủy, từ chối theo cấu hình, best-fit trước cùng tòa, điều phối toàn trường. Không yêu cầu xác nhận lại các điểm đó chỉ để tiếp tục phần không xung đột.
+Giữ các chính sách từ chối theo cấu hình, best-fit trước cùng tòa, điều phối toàn trường. Quyền rút và hạn tạo mới được cập nhật theo yêu cầu triển khai US-07 và câu trả lời 12 tiếng của người dùng; xem mục 5 SRS.
 
-Các đề xuất mới ở POLICY-01, 03–05, 07–10 và chính sách xử lý thông báo giữa các story cần T1/PO quyết định trước triển khai phần phụ thuộc. Không có quyết định mới được suy ra từ việc người dùng gửi file hoặc yêu cầu đồng bộ. Việc đồng bộ một SRS draft không tự biến nó thành SRS được phê duyệt.
+Các đề xuất chưa triển khai ở POLICY-03–04, 08–10 vẫn cần xử lý trong phạm vi các story tương ứng. Quyết định đợt này dựa trên yêu cầu thực hiện 6 dòng đã chọn và câu trả lời 12 tiếng, không suy ra từ việc chỉ gửi file hoặc yêu cầu đồng bộ SRS. Backlog tổng thể vẫn là draft cho các phần chưa được quyết định/nghiệm thu.

@@ -32,7 +32,8 @@ describe("RoomShift usecase_2 (US-05, US-09, US-10)", () => {
   });
 
   it("US-05: blocks past sessions and enforces configurable minimum lead time (exact boundary allowed)", () => {
-    // ses-1 starts at 2026-12-02T07:30:00+07:00; default minLeadHours = 2h (cutoff 05:30:00+07:00)
+    // Exercise an explicit 2-hour override; the confirmed default is 12 hours.
+    updateSystemSettings(db, { minLeadHours: 2 });
 
     // 1. Already started / past session -> 409 SESSION_ALREADY_STARTED
     let errPast: unknown;
@@ -110,6 +111,8 @@ describe("RoomShift usecase_2 (US-05, US-09, US-10)", () => {
       requiredFeatures: [],
     });
 
+    // Equal timestamps must preserve submission order, independently of random UUIDs.
+    db.prepare("UPDATE change_requests SET created_at = ?").run("2026-12-01T00:00:00Z");
     const list = listCoordinatorRequests(db, { status: "PENDING" }) as Array<{
       id: string;
       start_time: string;

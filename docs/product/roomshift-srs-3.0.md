@@ -2,7 +2,9 @@
 
 **Version:** 3.0.0  
 **Date:** 2026-12-02
-**Status:** Institutional Policy Sign-off Completed (chuẩn bị triển khai / QA)
+**Status:** Baseline 3.0 + cập nhật triển khai đã kiểm chứng cho US-05–US-10; các phần còn lại theo backlog.
+
+**Cập nhật triển khai 2026-12-03:** Người dùng yêu cầu hoàn thiện dòng 7–12 của Project (US-05–US-10) và chốt hạn gửi **12 tiếng**. Quyết định triển khai US-07 cho rút yêu cầu được ghi tại mục 5; bằng chứng được theo dõi trong [hồ sơ nghiệm thu](../qa/usecase-05-10-acceptance.md).
 
 **Backlog bổ sung (2026-12-02):** [Phân tích usecase_2](roomshift-usecase-2-analysis.md) và [29 user story chi tiết](roomshift-usecase-2-backlog.md). Phần bổ sung đang ở trạng thái **draft**; chính sách đã xác nhận tại mục 5 vẫn có hiệu lực khi có khác biệt.
 
@@ -30,7 +32,8 @@ Xây dựng **RoomShift 3.0** — nền tảng quản lý điều phối phòng 
 | Capability | LECTURER | COORDINATOR | STUDENT | ADMIN |
 |---|---|---|---|---|
 | Xem lịch dạy / học của bản thân | ✅ (own) | ❌ | ✅ (enrolled) | ✅ (all) |
-| Tạo / Bổ sung yêu cầu đổi phòng | ✅ (own) | ❌ | ❌ | ❌ |
+| Tạo / Bổ sung / Rút yêu cầu đổi phòng | ✅ (own, trạng thái hợp lệ) | ❌ | ❌ | ❌ |
+| Nhận xử lý / Trả lại yêu cầu | ❌ | ✅ (claim độc quyền, tự trả lại) | ❌ | ❌ |
 | Tra cứu phòng trống & Xếp hạng phòng | ❌ | ✅ | ❌ | ✅ |
 | Duyệt / Yêu cầu bổ sung / Từ chối (nếu duyệt) | ❌ | ✅ | ❌ | ❌ |
 | Nhận thông báo realtime & Đánh dấu đã đọc | ✅ | ✅ | ✅ | ✅ |
@@ -108,11 +111,13 @@ sequenceDiagram
 
 ---
 
-## 5. Risks & Resolved Institutional Policies (Signed-off 2026-12-02)
-1. **Cancellation Policy (Confirmed):** **Không cho giảng viên tự hủy** yêu cầu đổi phòng; giảng viên phải liên hệ Điều phối viên nếu cần hủy/điều chỉnh ngoài luồng bổ sung (`NEEDS_REVISION`).
+## 5. Policy Decisions (baseline 2026-12-02; cập nhật triển khai 2026-12-03)
+1. **Withdrawal — cập nhật theo yêu cầu triển khai US-07:** Giảng viên được rút yêu cầu của mình khi `PENDING` hoặc `NEEDS_REVISION`, chuyển sang `CANCELLED`; giữ nguyên lịch học, ghi lịch sử và báo điều phối viên đang nhận xử lý nếu có. Chặn rút sau `APPROVED`. Quyết định triển khai này thay thế quy tắc không tự hủy của baseline trong phạm vi US-07; không được diễn giải thành sign-off mới của trường.
 2. **Rejection Policy (Confirmed):** Giữ 3 trạng thái MVP (`PENDING`, `NEEDS_REVISION`, `APPROVED`) + hỗ trợ `REJECTED` theo cấu hình trường.
 3. **Room Ranking Weights (Confirmed):** Tách cứng điều kiện bắt buộc (sức chứa, thiết bị, không trong lịch bảo trì), sau đó xếp hạng tất định theo **Best-fit sức chứa** rồi mới đến **cùng tòa nhà**.
 4. **Campus Scoping (Confirmed):** Điều phối viên phụ trách **toàn trường** trong bản 3.0; bổ sung phân quyền theo Campus ở giai đoạn sau khi trường có nhiều cơ sở độc lập.
+5. **Creation Deadline — người dùng xác nhận 12 tiếng:** Server chỉ nhận yêu cầu mới khi thời điểm bắt đầu còn ít nhất 12 tiếng; đúng mốc 12 tiếng hợp lệ. Tham số cấu hình `REQUEST_MINIMUM_LEAD_HOURS` mặc định 12; FE lấy hạn từ server qua `requestDeadline`.
+6. **Claim — phạm vi US-10:** Điều phối viên nhận/trả thủ công. Khi đã có claim, chỉ chủ claim được duyệt, yêu cầu bổ sung hoặc trả lại. Chuyển trạng thái và kiểm tra chủ claim trong cùng transaction có khóa dòng yêu cầu.
 
 ---
 
@@ -133,10 +138,10 @@ Nguồn mới gồm 7 epic, 29 story, 4 actor, 19 Must / 6 Should / 4 Could; t�
 
 Các thay đổi quan trọng: claim/trả claim, rút/hết hạn yêu cầu, thông báo cho GV/điều phối viên, đọc tất cả thông báo, quản lý tài khoản/vai trò, cấu hình và nhập Excel. Đây là yêu cầu được phân tích, không phải xác nhận đã triển khai.
 
-- US-07 cho tự rút mâu thuẫn mục 5.1: giữ AC nguồn, đánh dấu chặn bởi chính sách; chưa đưa `CANCELLED` vào baseline.
+- Xung đột US-07 được giải quyết cho đợt triển khai này theo mục 5.1; trạng thái `CANCELLED` được thêm bằng migration mới, không sửa checksum V1/V2.
 - `NEED_INFO` là tên trong nguồn, được đối chiếu với `NEEDS_REVISION`; chưa thay đổi enum/API đang có.
 - `EXPIRED` là trạng thái đề xuất của US-16; cần chốt điều kiện hết hạn và tranh chấp với thao tác duyệt.
 - Nguồn chỉ seed 3 vai trò, trong khi quản trị cần 4: đề xuất bổ sung dữ liệu Admin riêng cho nghiệm thu.
-- Hạn tối thiểu, SLA tra phòng, chính sách claim/bảo trì/import cần định nghĩa cụ thể trước nghiệm thu các story liên quan.
+- Hạn tối thiểu được chốt 12 tiếng; claim sử dụng nhận/trả thủ công theo mục 5.6. SLA tra phòng và chính sách bảo trì/import vẫn thuộc các story tương ứng.
 
 Xem [phân tích, máy trạng thái, phụ thuộc và AC kiểm chứng](roomshift-usecase-2-analysis.md) và [backlog truy vết từng story](roomshift-usecase-2-backlog.md). Namespace `US-xx` ở phần này thuộc **usecase_2**, không đồng nhất với ID story trong SRS MVP trước đây.

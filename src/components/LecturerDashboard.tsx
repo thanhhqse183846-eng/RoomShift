@@ -91,6 +91,7 @@ const ACTION_LABELS: Record<string, string> = {
   REASSIGNED: "Điều phối đổi lại phòng sau duyệt",
   REJECTED: "Từ chối yêu cầu",
   EXPIRED: "Hệ thống tự động hết hạn",
+  WITHDRAWN: "Giảng viên rút yêu cầu",
   CANCELLED: "Giảng viên đã hủy yêu cầu",
 };
 
@@ -111,7 +112,7 @@ export function LecturerDashboard({
 
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [dateFilter, setDateFilter] = useState<string>("");
-  const [minLeadHours, setMinLeadHours] = useState<number>(2);
+  const [minLeadHours, setMinLeadHours] = useState<number>(12);
 
   const [selectedSession, setSelectedSession] = useState<LecturerSession | null>(null);
   const [reason, setReason] = useState("");
@@ -144,7 +145,7 @@ export function LecturerDashboard({
       const sesData = await sesRes.json();
       const reqData = await reqRes.json();
       const ntfData = ntfRes.ok ? await ntfRes.json() : { notifications: [] };
-      const setData = setRes.ok ? await setRes.json() : { settings: { minLeadHours: 2 } };
+      const setData = setRes.ok ? await setRes.json() : { settings: { minLeadHours: 12 } };
       setSessions(sesData.sessions ?? []);
       setRequests(reqData.requests ?? []);
       setNotifications(ntfData.notifications ?? []);
@@ -249,13 +250,15 @@ export function LecturerDashboard({
     setDetailLoading(true);
     try {
       const res = await fetch(`/api/lecturer/requests/${id}`);
-      if (!res.ok) return;
+      if (!res.ok) throw new Error("Không thể tải chi tiết yêu cầu. Vui lòng thử lại.");
       const data = await res.json();
       const d: RequestDetail = data.request;
       setDetail(d);
       setRevReason(d.reason);
       setRevCount(String(d.student_count));
       setRevFeatures(d.requiredFeatures);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Lỗi tải chi tiết yêu cầu");
     } finally {
       setDetailLoading(false);
     }
@@ -558,14 +561,15 @@ export function LecturerDashboard({
                         <button
                           type="button"
                           onClick={() => openCreateDrawer(ses)}
-                          className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold text-white transition-all hover:brightness-110"
+                          disabled={Date.parse(ses.start_time) - Date.now() < minLeadHours * 3_600_000 || Date.parse(ses.start_time) <= Date.now()}
+                          className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold text-white transition-all hover:brightness-110 disabled:opacity-50"
                           style={{
                             backgroundColor: "var(--rs-primary)",
                             boxShadow: "var(--rs-primary-glow)",
                           }}
                         >
                           <Plus className="h-4 w-4" aria-hidden="true" />
-                          <span>Gửi yêu cầu đổi phòng</span>
+                          <span>{Date.parse(ses.start_time) - Date.now() < minLeadHours * 3_600_000 || Date.parse(ses.start_time) <= Date.now() ? `Đã qua hạn gửi (${minLeadHours} giờ trước buổi học)` : "Gửi yêu cầu đổi phòng"}</span>
                         </button>
                       )}
                     </div>
@@ -597,7 +601,7 @@ export function LecturerDashboard({
                   { id: "APPROVED", label: `Đã duyệt (${stats.approved})` },
                   { id: "REJECTED", label: `Từ chối (${stats.rejected})` },
                   { id: "EXPIRED", label: `Hết hạn (${stats.expired})` },
-                  { id: "CANCELLED", label: `Đã hủy (${stats.cancelled})` },
+                  { id: "CANCELLED", label: `Đã rút (${stats.cancelled})` },
                 ].map((tab) => {
                   const active = statusFilter === tab.id;
                   return (

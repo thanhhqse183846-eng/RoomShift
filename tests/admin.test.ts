@@ -1034,7 +1034,7 @@ describe("US-26 User & Role Management and US-27 System Settings (Task 4)", () =
     // Fresh DB returns default settings
     expect(getSystemSettings(db)).toEqual({
       allowReject: false,
-      minLeadHours: 2,
+      minLeadHours: 12,
       rankingWeights: {
         capacityFit: 50,
         sameBuilding: 30,

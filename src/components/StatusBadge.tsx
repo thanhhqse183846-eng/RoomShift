@@ -54,9 +54,9 @@ const STATUS_MAP: Record<
     Icon: TimerOff,
   },
   CANCELLED: {
-    label: "Đã hủy (CANCELLED)",
-    shortLabel: "Đã hủy",
-    color: "var(--rs-text-muted)",
+    label: "Đã rút (CANCELLED)",
+    shortLabel: "Đã rút",
+    color: "var(--rs-text-secondary)",
     bg: "var(--rs-surface-2)",
     border: "var(--rs-border)",
     Icon: XCircle,

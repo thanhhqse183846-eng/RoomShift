@@ -1,6 +1,6 @@
 # RoomShift — Backlog truy vết usecase_2
 
-**Trạng thái:** draft; AC dưới đây là nguyên văn nguồn, chưa phải kết quả kiểm thử.
+**Trạng thái:** AC dưới đây là nguyên văn nguồn; kết quả nghiệm thu từng story lấy từ hồ sơ thực thi đã kiểm chứng khi có.
 
 **Nguồn:** [usecase_2](sources/usecase_2.md); SHA-256 `20ecb36aa4d6ce75cfcb2862e16e3287d70658df330963560a5c969c3701b554`.
 
@@ -16,12 +16,12 @@
 | US-02 | Nhóm phát triển/QA (không phải actor nghiệp vụ) | FR-01, FR-02 | Must | 1 | 5 | draft |
 | US-03 | LECTURER | FR-03 | Must | 1 | 5 | draft |
 | US-04 | STUDENT | FR-05 | Must | 3 | 3 | draft |
-| US-05 | LECTURER | FR-03 | Must | 1 | 8 | draft |
-| US-06 | LECTURER | FR-03 | Must | 1 | 5 | draft |
-| US-07 | LECTURER | FR-03 | Must | 3 | 3 | blocked-policy |
-| US-08 | LECTURER | FR-03 | Must | 3 | 5 | draft |
-| US-09 | COORDINATOR | FR-04 | Must | 2 | 5 | draft |
-| US-10 | COORDINATOR | FR-04 | Should | 2 | 3 | draft |
+| US-05 | LECTURER | FR-03 | Must | 1 | 8 | implemented |
+| US-06 | LECTURER | FR-03 | Must | 1 | 5 | implemented |
+| US-07 | LECTURER | FR-03 | Must | 3 | 3 | implemented |
+| US-08 | LECTURER | FR-03 | Must | 3 | 5 | implemented |
+| US-09 | COORDINATOR | FR-04 | Must | 2 | 5 | implemented |
+| US-10 | COORDINATOR | FR-04 | Should | 2 | 3 | implemented |
 | US-11 | COORDINATOR | FR-04 | Must | 2 | 8 | draft |
 | US-12 | COORDINATOR | FR-04 | Must | 2 | 5 | draft |
 | US-13 | COORDINATOR | FR-04 | Must | 2 | 13 | draft |
@@ -137,14 +137,14 @@
 
 **Acceptance criteria nguyên văn:**
 
-- [ ] Chỉ chọn được buổi học của mình, chưa diễn ra và còn đủ hạn tối thiểu.
-- [ ] Bắt buộc nhập lý do, sĩ số (số nguyên dương), có thể chọn nhu cầu thiết bị.
-- [ ] Một buổi chỉ có một yêu cầu đang xử lý; tạo trùng thì báo lỗi.
-- [ ] Tạo xong có trạng thái PENDING và ghi vào lịch sử.
+- [x] Chỉ chọn được buổi học của mình, chưa diễn ra và còn đủ hạn tối thiểu.
+- [x] Bắt buộc nhập lý do, sĩ số (số nguyên dương), có thể chọn nhu cầu thiết bị.
+- [x] Một buổi chỉ có một yêu cầu đang xử lý; tạo trùng thì báo lỗi.
+- [x] Tạo xong có trạng thái PENDING và ghi vào lịch sử.
 
-**Phân tích:** POLICY-05: chờ chốt hạn tối thiểu và điều kiện tại đúng ngưỡng; cấu hình cần trước Sprint 1 dù UI US-27 ở Sprint 4. Tạo đồng thời không sinh 2 yêu cầu mở.
+**Phân tích:** POLICY-05: người dùng chốt 12 tiếng, đúng ngưỡng được nhận; server kiểm tra REQUEST_MINIMUM_LEAD_HOURS (mặc định 12). Khóa dòng buổi học bảo vệ một yêu cầu mở khi tạo đồng thời.
 
-**Kết quả nghiệm thu:** Not run.
+**Kết quả nghiệm thu:** CI verified — see usecase-05-10-implementation.json.
 
 ## US-06 — Xem danh sách, chi tiết, trạng thái, lịch sử yêu cầu của mình
 
@@ -158,12 +158,12 @@
 
 **Acceptance criteria nguyên văn:**
 
-- [ ] Chỉ thấy yêu cầu của mình, lọc theo trạng thái.
-- [ ] Lịch sử hiện từng bước (ai, lúc nào, trạng thái, lý do).
+- [x] Chỉ thấy yêu cầu của mình, lọc theo trạng thái.
+- [x] Lịch sử hiện từng bước (ai, lúc nào, trạng thái, lý do).
 
 **Phân tích:** Nhật ký cần actor, thời điểm, chuyển trạng thái và lý do; ID US-06 trong nguồn mới không đồng nhất US-06 của SRS MVP cũ.
 
-**Kết quả nghiệm thu:** Not run.
+**Kết quả nghiệm thu:** CI verified — see usecase-05-10-implementation.json.
 
 ## US-07 — Rút yêu cầu
 
@@ -177,12 +177,12 @@
 
 **Acceptance criteria nguyên văn:**
 
-- [ ] Chỉ rút được khi PENDING hoặc NEED_INFO; đã duyệt thì chặn.
-- [ ] Rút xong chuyển sang CANCELLED, thông báo cho điều phối viên đang nhận xử lý (nếu có).
+- [x] Chỉ rút được khi PENDING hoặc NEED_INFO; đã duyệt thì chặn.
+- [x] Rút xong chuyển sang CANCELLED, thông báo cho điều phối viên đang nhận xử lý (nếu có).
 
-**Phân tích:** BLOCKED — POLICY-01: mâu thuẫn SRS 3.0 mục 5.1 không cho tự hủy. Giữ nguyên AC nguồn để review, chưa cho triển khai CANCELLED. Nếu chấp nhận thay đổi, còn cần chốt người nhận khi chưa có claim.
+**Phân tích:** POLICY-01 cập nhật theo yêu cầu triển khai dòng 7–12: chủ yêu cầu được rút khi PENDING/NEEDS_REVISION, chuyển CANCELLED, giữ lịch và báo chủ claim nếu có. Chặn APPROVED; cập nhật này là quyết định triển khai, không phải sign-off mới của trường.
 
-**Kết quả nghiệm thu:** Not run.
+**Kết quả nghiệm thu:** CI verified — see usecase-05-10-implementation.json.
 
 ## US-08 — Đọc phản hồi, bổ sung và gửi lại
 
@@ -196,13 +196,13 @@
 
 **Acceptance criteria nguyên văn:**
 
-- [ ] Khi NEED_INFO, GV thấy lý do điều phối viên yêu cầu bổ sung.
-- [ ] Gửi lại thì trở về PENDING (ghi lịch sử) và điều phối viên được báo.
-- [ ] Yêu cầu đã duyệt không sửa được.
+- [x] Khi NEED_INFO, GV thấy lý do điều phối viên yêu cầu bổ sung.
+- [x] Gửi lại thì trở về PENDING (ghi lịch sử) và điều phối viên được báo.
+- [x] Yêu cầu đã duyệt không sửa được.
 
 **Phân tích:** POLICY-02: NEED_INFO trong nguồn được đối chiếu NEEDS_REVISION, chưa đổi enum/API. Phần thông báo điều phối là AC bắt buộc dù US-19 chỉ Should.
 
-**Kết quả nghiệm thu:** Not run.
+**Kết quả nghiệm thu:** CI verified — see usecase-05-10-implementation.json.
 
 ## US-09 — Xem danh sách, chi tiết, lọc yêu cầu
 
@@ -216,12 +216,12 @@
 
 **Acceptance criteria nguyên văn:**
 
-- [ ] Lọc theo ngày, cơ sở, trạng thái; mặc định xếp theo độ khẩn (buổi sắp diễn ra lên trước).
-- [ ] Chi tiết gồm lý do, sĩ số, thiết bị, buổi học hiện tại, lịch sử.
+- [x] Lọc theo ngày, cơ sở, trạng thái; mặc định xếp theo độ khẩn (buổi sắp diễn ra lên trước).
+- [x] Chi tiết gồm lý do, sĩ số, thiết bị, buổi học hiện tại, lịch sử.
 
 **Phân tích:** Thứ tự khẩn dựa thời gian bắt đầu; cần phân xử ổn định khi cùng giờ. Phạm vi toàn trường theo baseline.
 
-**Kết quả nghiệm thu:** Not run.
+**Kết quả nghiệm thu:** CI verified — see usecase-05-10-implementation.json.
 
 ## US-10 — Nhận xử lý yêu cầu (claim)
 
@@ -235,12 +235,12 @@
 
 **Acceptance criteria nguyên văn:**
 
-- [ ] Khi một người đang xử lý thì người khác thấy "đang xử lý bởi ..." và không duyệt chồng.
-- [ ] Có thể trả lại để người khác nhận.
+- [x] Khi một người đang xử lý thì người khác thấy "đang xử lý bởi ..." và không duyệt chồng.
+- [x] Có thể trả lại để người khác nhận.
 
-**Phân tích:** POLICY-07: cần chốt thời hạn claim, release và override. Hai người claim đồng thời chỉ một thành công; claim không thay thế khóa giao dịch duyệt.
+**Phân tích:** POLICY-07: nhận/trả thủ công; khóa dòng yêu cầu bảo đảm một chủ claim. Chỉ chủ claim được duyệt, phản hồi hoặc release; người khác nhận 409. Claim không thay thế khóa phòng khi duyệt.
 
-**Kết quả nghiệm thu:** Not run.
+**Kết quả nghiệm thu:** CI verified — see usecase-05-10-implementation.json.
 
 ## US-11 — Tra cứu phòng trống
 
@@ -558,7 +558,7 @@
 
 - [ ] Công tắc cho phép từ chối, hạn tối thiểu để tạo yêu cầu, tham số xếp hạng (nếu có).
 
-**Phân tích:** POLICY-05/06: chưa có số phút hạn tối thiểu, không tự chốt trọng số mới. Cần cấu hình backend tối thiểu trước các US-05 và US-15.
+**Phân tích:** POLICY-05/06: hạn tạo mới mặc định 12 tiếng đã được người dùng chốt; UI cấu hình và các công tắc khác thuộc US-27. Không tự chốt trọng số xếp hạng mới.
 
 **Kết quả nghiệm thu:** Not run.
 
