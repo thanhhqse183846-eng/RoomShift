@@ -1216,11 +1216,11 @@ describe("US-28 Analytics & CSV Export and US-29 Audit Logs & Outbox Monitor/Ret
 
     const approvedRow = lines.find((l) => l.startsWith(`${req1.id},`));
     expect(approvedRow).toBeDefined();
-    expect(approvedRow).toContain(",SE1801,APPROVED,101,201,");
+    expect(approvedRow).toContain(",SWP309.1,APPROVED,101,201,");
 
     const pendingRow = lines.find((l) => l.startsWith(`${req2.id},`));
     expect(pendingRow).toBeDefined();
-    expect(pendingRow).toContain(",SE1802,PENDING,102,,");
+    expect(pendingRow).toContain(",PRJ301.1,PENDING,102,,");
   });
 
   it("US-28: escapeCsvCell and exportAnalyticsCsv apply RFC-4180 quoting and neutralize formula injection", () => {

@@ -481,9 +481,9 @@ export function seedDatabase(db: DatabaseSync): void {
     insertUser.run("u-lec-2", "ThS. Trần Thị Bình", "lecturer2@roomshift.edu.vn", pwHash, "LECTURER");
     insertUser.run("u-coord-1", "Lê Minh Điều Phối", "coordinator1@roomshift.edu.vn", pwHash, "COORDINATOR");
     insertUser.run("u-coord-2", "Phạm Thu Điều Phối", "coordinator2@roomshift.edu.vn", pwHash, "COORDINATOR");
-    insertUser.run("u-stu-1", "Hoàng Sinh Viên (SE1801)", "student1@roomshift.edu.vn", pwHash, "STUDENT");
-    insertUser.run("u-stu-2", "Võ Sinh Viên (SE1801)", "student2@roomshift.edu.vn", pwHash, "STUDENT");
-    insertUser.run("u-stu-3", "Đặng Sinh Viên (SE1802)", "student3@roomshift.edu.vn", pwHash, "STUDENT");
+    insertUser.run("u-stu-1", "Hoàng Sinh Viên", "student1@roomshift.edu.vn", pwHash, "STUDENT");
+    insertUser.run("u-stu-2", "Võ Sinh Viên", "student2@roomshift.edu.vn", pwHash, "STUDENT");
+    insertUser.run("u-stu-3", "Đặng Sinh Viên", "student3@roomshift.edu.vn", pwHash, "STUDENT");
     insertUser.run("u-admin-1", "Quản trị viên Hệ thống", "admin1@roomshift.edu.vn", pwHash, "ADMIN");
 
     const insertCampus = db.prepare("INSERT INTO campuses (id, name, address) VALUES (?, ?, ?)");
@@ -558,8 +558,8 @@ export function seedDatabase(db: DatabaseSync): void {
     }
 
     const insertClass = db.prepare("INSERT INTO classes (id, code, name) VALUES (?, ?, ?)");
-    insertClass.run("cls-1", "SE1801", "SWP391 — Software Development Project (Đồ án phát triển phần mềm)");
-    insertClass.run("cls-2", "SE1802", "PRJ301 — Java Web Application Development");
+    insertClass.run("cls-1", "SWP309.1", "Software Development Project");
+    insertClass.run("cls-2", "PRJ301.1", "Java Web Application Development");
 
     const insertEnroll = db.prepare("INSERT INTO enrollments (id, class_id, student_id) VALUES (?, ?, ?)");
     insertEnroll.run("enr-1", "cls-1", "u-stu-1");
@@ -621,19 +621,19 @@ function seedAdditionalSubjects(db: DatabaseSync): void {
   db.exec("BEGIN IMMEDIATE");
   try {
     const insertClass = db.prepare("INSERT OR IGNORE INTO classes (id, code, name) VALUES (?, ?, ?)");
-    // 12 môn cốt lõi ngành SE Đại học FPT
-    insertClass.run("cls-3", "PRF192", "Programming Fundamentals — Lập trình cơ bản với C");
-    insertClass.run("cls-4", "PRO192", "Object-Oriented Programming — Lập trình hướng đối tượng với Java");
-    insertClass.run("cls-5", "CSD201", "Data Structures and Algorithms — Cấu trúc dữ liệu và Giải thuật");
-    insertClass.run("cls-6", "PRJ301", "Java Web Application Development");
-    insertClass.run("cls-7", "MAD101", "Discrete Mathematics — Toán rời rạc");
-    insertClass.run("cls-8", "MAS291", "Statistics and Probability — Xác suất thống kê");
-    insertClass.run("cls-9", "DBI202", "Introduction to Databases — Cơ sở dữ liệu");
-    insertClass.run("cls-10", "CEA201", "Computer Organization and Architecture — Tổ chức và Kiến trúc máy tính");
-    insertClass.run("cls-11", "OSG202", "Operating Systems — Hệ điều hành");
-    insertClass.run("cls-12", "SWP391", "Software Development Project — Đồ án phát triển phần mềm");
-    insertClass.run("cls-13", "SWT301", "Software Testing — Kiểm thử phần mềm");
-    insertClass.run("cls-14", "SWR302", "Software Requirements — Yêu cầu phần mềm");
+    // 12 core FPT University SE courses (clean English names & section codes)
+    insertClass.run("cls-3", "PRF192.1", "Programming Fundamentals");
+    insertClass.run("cls-4", "PRO192.1", "Object-Oriented Programming");
+    insertClass.run("cls-5", "CSD201.1", "Data Structures and Algorithms");
+    insertClass.run("cls-6", "PRJ301.2", "Java Web Application Development");
+    insertClass.run("cls-7", "MAD101.1", "Discrete Mathematics");
+    insertClass.run("cls-8", "MAS291.1", "Statistics and Probability");
+    insertClass.run("cls-9", "DBI202.1", "Introduction to Databases");
+    insertClass.run("cls-10", "CEA201.1", "Computer Organization and Architecture");
+    insertClass.run("cls-11", "OSG202.1", "Operating Systems");
+    insertClass.run("cls-12", "SWP309.2", "Software Development Project");
+    insertClass.run("cls-13", "SWT301.1", "Software Testing");
+    insertClass.run("cls-14", "SWR302.1", "Software Requirements");
 
     const insertEnroll = db.prepare(
       "INSERT OR IGNORE INTO enrollments (id, class_id, student_id) VALUES (?, ?, ?)"

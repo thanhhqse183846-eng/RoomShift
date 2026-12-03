@@ -239,7 +239,7 @@ describe("RoomShift Backlog US-19 to US-23", () => {
     expect(warnResult.created).toBe(false);
     expect(warnResult.warning).toBe(true);
     expect(warnResult.affectedSessions.length).toBe(1);
-    expect(warnResult.affectedSessions[0]?.class_code).toBe("SE1801");
+    expect(warnResult.affectedSessions[0]?.class_code).toBe("SWP309.1");
 
     // 2. Confirm overlap -> saves maintenance
     const confirmed = createRoomMaintenance(db, "u-admin-1", {

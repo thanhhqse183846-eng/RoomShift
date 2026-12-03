@@ -204,7 +204,7 @@ describe("RoomShift Core Domain & Acceptance Criteria (AC1 - AC9)", () => {
       read_at: string | null;
     }>;
     expect(stu1Notifs.length).toBe(1);
-    expect(stu1Notifs[0]!.message).toContain("SE1801");
+    expect(stu1Notifs[0]!.message).toContain("SWP309.1");
     expect(stu1Notifs[0]!.message).toContain("101");
     expect(stu1Notifs[0]!.message).toContain("302");
 
