@@ -64,7 +64,7 @@ describe("RoomShift usecase_2 (US-13 to US-18)", () => {
     expect(lecNotifs.some((n) => n.event_type === "REQUEST_APPROVED")).toBe(true);
     const stu1Notifs = getStudentNotifications(db, "u-stu-1") as Array<{ new_room_code: string }>;
     expect(stu1Notifs.length).toBe(1);
-    expect(stu1Notifs[0]?.new_room_code).toBe("A1.201");
+    expect(stu1Notifs[0]?.new_room_code).toBe("201");
   });
 
   it("US-14: coordinator requests revision -> NEEDS_REVISION, logs event, notifies lecturer", () => {
@@ -190,19 +190,19 @@ describe("RoomShift usecase_2 (US-13 to US-18)", () => {
     });
 
     expect(reassigned.status).toBe("APPROVED");
-    expect(reassigned.current_room_code).toBe("B1.302");
+    expect(reassigned.current_room_code).toBe("302");
     expect(reassigned.roomChanges.length).toBe(2);
-    expect((reassigned.roomChanges[0] as { old_room_code: string; new_room_code: string }).old_room_code).toBe("A1.101");
-    expect((reassigned.roomChanges[0] as { new_room_code: string }).new_room_code).toBe("A1.201");
-    expect((reassigned.roomChanges[1] as { old_room_code: string; new_room_code: string }).old_room_code).toBe("A1.201");
-    expect((reassigned.roomChanges[1] as { new_room_code: string }).new_room_code).toBe("B1.302");
+    expect((reassigned.roomChanges[0] as { old_room_code: string; new_room_code: string }).old_room_code).toBe("101");
+    expect((reassigned.roomChanges[0] as { new_room_code: string }).new_room_code).toBe("201");
+    expect((reassigned.roomChanges[1] as { old_room_code: string; new_room_code: string }).old_room_code).toBe("201");
+    expect((reassigned.roomChanges[1] as { new_room_code: string }).new_room_code).toBe("302");
 
-    // Student receives 2 notifications (A1.101->A1.201 and A1.201->B1.302) and session detail reflects B1.302
+    // Student receives 2 notifications (101->201 and 201->302) and session detail reflects 302
     const stuNotifs = getStudentNotifications(db, "u-stu-1") as Array<{ old_room_code: string; new_room_code: string }>;
     expect(stuNotifs.length).toBe(2);
     const stuDetail = getStudentSessionDetail(db, "u-stu-1", "ses-1");
-    expect((stuDetail as Record<string, unknown>).current_room_code).toBe("B1.302");
-    expect(stuDetail.fallbackDetails.roomCode).toBe("B1.302");
+    expect((stuDetail as Record<string, unknown>).current_room_code).toBe("302");
+    expect(stuDetail.fallbackDetails.roomCode).toBe("302");
     expect(stuDetail.changes.length).toBe(2);
   });
 

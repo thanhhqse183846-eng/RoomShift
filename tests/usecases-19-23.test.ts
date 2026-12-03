@@ -127,10 +127,10 @@ describe("RoomShift Backlog US-19 to US-23", () => {
       mapAsset: { svg_or_image_url: string; directions_text: string } | null;
       fallbackDetails: { campusName: string; building: string; floor: string; roomCode: string };
     };
-    expect(detailAfter1.current_room_code).toBe("A1.201");
+    expect(detailAfter1.current_room_code).toBe("201");
     expect(detailAfter1.changeCount).toBe(1);
-    expect(detailAfter1.changes[0]?.old_room_code).toBe("A1.101");
-    expect(detailAfter1.changes[0]?.new_room_code).toBe("A1.201");
+    expect(detailAfter1.changes[0]?.old_room_code).toBe("101");
+    expect(detailAfter1.changes[0]?.new_room_code).toBe("201");
     expect(detailAfter1.changes[0]?.applied_at).toBeTruthy();
     expect(detailAfter1.changes[0]?.start_time).toBe("2026-12-02T07:30:00+07:00");
     expect(detailAfter1.mapAsset?.svg_or_image_url).toBe("/maps/a1-floor2.svg");
@@ -145,14 +145,14 @@ describe("RoomShift Backlog US-19 to US-23", () => {
     approveChangeRequest(db, "u-coord-1", req2.id, "r-302");
 
     const detailAfter2 = getStudentSessionDetail(db, "u-stu-1", "ses-1") as unknown as typeof detailAfter1;
-    expect(detailAfter2.current_room_code).toBe("B1.302");
+    expect(detailAfter2.current_room_code).toBe("302");
     expect(detailAfter2.changeCount).toBe(2);
-    expect(detailAfter2.changes[0]?.old_room_code).toBe("A1.201");
-    expect(detailAfter2.changes[0]?.new_room_code).toBe("B1.302");
+    expect(detailAfter2.changes[0]?.old_room_code).toBe("201");
+    expect(detailAfter2.changes[0]?.new_room_code).toBe("302");
     expect(detailAfter2.mapAsset).toBeNull();
-    expect(detailAfter2.fallbackDetails.building).toBe("Tòa B1");
+    expect(detailAfter2.fallbackDetails.building).toBe("Tòa nhà Chính");
     expect(detailAfter2.fallbackDetails.floor).toBe("Tầng 3");
-    expect(detailAfter2.fallbackDetails.roomCode).toBe("B1.302");
+    expect(detailAfter2.fallbackDetails.roomCode).toBe("302");
   });
 
   it("US-22: admin CRUD + soft delete for campuses/rooms, blocking deactivation with future sessions or approved changes", () => {
@@ -219,7 +219,7 @@ describe("RoomShift Backlog US-19 to US-23", () => {
     });
     approveChangeRequest(db, "u-coord-1", req.id, "r-302");
     expect(() => setRoomActive(db, "r-302", false, "2026-12-01T00:00:00+07:00")).toThrowError(
-      /Không thể vô hiệu hóa phòng B1\.302/
+      /Không thể vô hiệu hóa phòng 302/
     );
 
     // When reference time is AFTER the session ended (past), deactivation is allowed

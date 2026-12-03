@@ -487,25 +487,35 @@ export function seedDatabase(db: DatabaseSync): void {
     insertUser.run("u-admin-1", "Quản trị viên Hệ thống", "admin1@roomshift.edu.vn", pwHash, "ADMIN");
 
     const insertCampus = db.prepare("INSERT INTO campuses (id, name, address) VALUES (?, ?, ?)");
-    insertCampus.run("c-1", "Cơ sở 1 - Quận 1", "268 Lý Thường Kiệt, Quận 10, TP.HCM");
-    insertCampus.run("c-2", "Cơ sở 2 - Thủ Đức", "Khu Công Nghệ Cao, TP. Thủ Đức, TP.HCM");
+    insertCampus.run(
+      "c-1",
+      "Đại học FPT TP.HCM (Khu CNC)",
+      "Lô E2a-7, Đường D1, Khu Công Nghệ Cao, P. Long Thạnh Mỹ, TP. Thủ Đức, TP.HCM"
+    );
+    insertCampus.run(
+      "c-2",
+      "Đại học FPT TP.HCM (Cơ sở NVH Sinh viên)",
+      "Lưu Hữu Phước, Đông Hòa, Khu Đô thị ĐHQG TP.HCM"
+    );
 
     const insertRoom = db.prepare(
       "INSERT INTO rooms (id, code, campus_id, building, floor, capacity, is_active) VALUES (?, ?, ?, ?, ?, ?, ?)"
     );
-    // Campus 1 rooms
-    insertRoom.run("r-101", "A1.101", "c-1", "Tòa A1", "Tầng 1", 35, 1);
-    insertRoom.run("r-102", "A1.102", "c-1", "Tòa A1", "Tầng 1", 39, 1); // Edge case: 39 chỗ (không đủ cho lớp 40)
-    insertRoom.run("r-201", "A1.201", "c-1", "Tòa A1", "Tầng 2", 40, 1); // Edge case: đúng 40 chỗ
-    insertRoom.run("r-202", "A2.202", "c-1", "Tòa A2", "Tầng 2", 60, 1);
-    insertRoom.run("r-301", "A2.301", "c-1", "Tòa A2", "Tầng 3", 80, 0); // Inactive room
-    insertRoom.run("r-302", "B1.302", "c-1", "Tòa B1", "Tầng 3", 50, 1); // No map asset (for AC9 fallback)
-    // Campus 2 rooms
-    insertRoom.run("r-c2-101", "H1.101", "c-2", "Tòa H1", "Tầng 1", 70, 1);
-
     const insertFeature = db.prepare(
       "INSERT INTO room_features (id, room_id, feature_code, feature_label) VALUES (?, ?, ?, ?)"
     );
+
+    // Core FPT HCMC rooms (Tòa nhà Chính, 6 tầng x 20 phòng = 120 phòng: 101..120 -> 601..620)
+    // Preserve exact fixture IDs (r-101, r-102, r-201, r-202, r-301, r-302) & edge-case capacities
+    insertRoom.run("r-101", "101", "c-1", "Tòa nhà Chính", "Tầng 1", 35, 1);
+    insertRoom.run("r-102", "102", "c-1", "Tòa nhà Chính", "Tầng 1", 39, 1); // Edge case: 39 chỗ (không đủ cho lớp 40)
+    insertRoom.run("r-201", "201", "c-1", "Tòa nhà Chính", "Tầng 2", 40, 1); // Edge case: đúng 40 chỗ
+    insertRoom.run("r-202", "202", "c-1", "Tòa nhà Chính", "Tầng 2", 60, 1);
+    insertRoom.run("r-301", "301", "c-1", "Tòa nhà Chính", "Tầng 3", 80, 0); // Inactive room
+    insertRoom.run("r-302", "302", "c-1", "Tòa nhà Chính", "Tầng 3", 50, 1); // No map asset (for US-21 fallback)
+    // Campus 2 room
+    insertRoom.run("r-c2-101", "NVH.101", "c-2", "Tòa NVH", "Tầng 1", 70, 1);
+
     const featureRows: Array<[string, string, string, string]> = [
       ["rf-1", "r-101", "PROJECTOR", "Máy chiếu"],
       ["rf-2", "r-102", "PROJECTOR", "Máy chiếu"],
@@ -521,6 +531,31 @@ export function seedDatabase(db: DatabaseSync): void {
       ["rf-12", "r-c2-101", "AUDIO", "Âm thanh"],
     ];
     for (const row of featureRows) insertFeature.run(...row);
+
+    // Generate the remaining rooms across all 6 floors (20 rooms per floor: x01..x20 -> 120 rooms total)
+    const coreRoomIds = new Set(["r-101", "r-102", "r-201", "r-202", "r-301", "r-302"]);
+    let featSeq = 100;
+    for (let floor = 1; floor <= 6; floor++) {
+      for (let num = 1; num <= 20; num++) {
+        const code = `${floor}${String(num).padStart(2, "0")}`;
+        const id = `r-${code}`;
+        if (coreRoomIds.has(id)) continue;
+
+        const capacity =
+          num <= 8 ? 35 : num <= 14 ? 45 : num <= 18 ? 60 : 80;
+        insertRoom.run(id, code, "c-1", "Tòa nhà Chính", `Tầng ${floor}`, capacity, 1);
+
+        insertFeature.run(`rf-${featSeq++}`, id, "PROJECTOR", "Máy chiếu");
+        insertFeature.run(`rf-${featSeq++}`, id, "AIR_CONDITIONER", "Điều hòa");
+        insertFeature.run(`rf-${featSeq++}`, id, "WHITEBOARD", "Bảng trắng");
+        if (num >= 10) {
+          insertFeature.run(`rf-${featSeq++}`, id, "AUDIO", "Âm thanh");
+        }
+        if (num >= 17) {
+          insertFeature.run(`rf-${featSeq++}`, id, "COMPUTER_LAB", "Phòng máy tính");
+        }
+      }
+    }
 
     const insertClass = db.prepare("INSERT INTO classes (id, code, name) VALUES (?, ?, ?)");
     insertClass.run("cls-1", "SE1801", "Kỹ thuật phần mềm 1801");
@@ -548,18 +583,18 @@ export function seedDatabase(db: DatabaseSync): void {
     insertMap.run(
       "map-1",
       "c-1",
-      "Tòa A1",
+      "Tòa nhà Chính",
       "Tầng 2",
       "/maps/a1-floor2.svg",
-      "Từ cổng chính Cơ sở 1 đi thẳng 50m vào sảnh Tòa A1, lên cầu thang bộ hoặc thang máy lên Tầng 2, rẽ phải hành lang để đến phòng A1.201."
+      "Từ sảnh Trống Đồng Đại học FPT TP.HCM đi thang máy hoặc thang bộ lên Tầng 2, rẽ phải vào hành lang dãy phòng 201–220."
     );
     insertMap.run(
       "map-2",
       "c-1",
-      "Tòa A2",
-      "Tầng 2",
+      "Tòa nhà Chính",
+      "Tầng 1",
       "/maps/a2-floor2.svg",
-      "Từ sảnh Tòa A1 đi qua cầu nối sang Tòa A2, lên Tầng 2 phòng A2.202."
+      "Từ cổng chính Đại học FPT TP.HCM (Khu Công Nghệ Cao) đi thẳng vào sảnh Tầng 1, theo bảng chỉ dẫn tới dãy phòng 101–120."
     );
 
     db.exec("COMMIT");

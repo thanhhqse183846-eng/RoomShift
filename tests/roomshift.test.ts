@@ -205,8 +205,8 @@ describe("RoomShift Core Domain & Acceptance Criteria (AC1 - AC9)", () => {
     }>;
     expect(stu1Notifs.length).toBe(1);
     expect(stu1Notifs[0]!.message).toContain("SE1801");
-    expect(stu1Notifs[0]!.message).toContain("A1.101");
-    expect(stu1Notifs[0]!.message).toContain("B1.302");
+    expect(stu1Notifs[0]!.message).toContain("101");
+    expect(stu1Notifs[0]!.message).toContain("302");
 
     // Mark as read
     const readRes = markNotificationRead(db, "u-stu-1", stu1Notifs[0]!.id);
@@ -223,12 +223,12 @@ describe("RoomShift Core Domain & Acceptance Criteria (AC1 - AC9)", () => {
       change_count: number;
     }>;
     const updatedSes1 = stu1Sessions.find((s) => s.id === "ses-1");
-    expect(updatedSes1?.current_room_code).toBe("B1.302");
+    expect(updatedSes1?.current_room_code).toBe("302");
     expect(updatedSes1?.change_count).toBe(1);
 
     const detail = getStudentSessionDetail(db, "u-stu-1", "ses-1");
     expect(detail.mapAsset).toBeNull();
-    expect(detail.fallbackLocation).toContain("B1.302");
+    expect(detail.fallbackLocation).toContain("302");
 
     // Outbox retry idempotency check
     const retryRes = processOutbox(db);
