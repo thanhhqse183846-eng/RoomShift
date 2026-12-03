@@ -951,3 +951,60 @@ describe("Task 5: RFC 5545 .ics calendar export", () => {
     expect(body.endsWith("END:VCALENDAR\r\n")).toBe(true);
   });
 });
+
+describe("CI deterministic tie-breaking under identical millisecond timestamps", () => {
+  it("preserves insertion order for coordinator requests and newest-first order for same-ms room_changes", async () => {
+    const { listCoordinatorRequests, getStudentSessions, getStudentSessionDetail } = await import(
+      "@/lib/services/roomshift"
+    );
+    const db = createDb(":memory:");
+    seedDatabase(db);
+    try {
+      const fixedTs = "2026-12-01T08:00:00.000Z";
+
+      // Insert two PENDING requests on same-start-time sessions (ses-1 and ses-2 both start 07:30)
+      // with identical created_at and inverted UUID order (req-zzzz first, req-0000 second)
+      db.prepare(
+        `INSERT INTO change_requests (id, session_id, requester_id, reason, student_count, required_features_json, status, created_at, updated_at, version)
+         VALUES (?, 'ses-1', 'u-lec-1', 'First inserted', 35, '[]', 'PENDING', ?, ?, 1)`
+      ).run("req-zzzz9999", fixedTs, fixedTs);
+      db.prepare(
+        `INSERT INTO change_requests (id, session_id, requester_id, reason, student_count, required_features_json, status, created_at, updated_at, version)
+         VALUES (?, 'ses-2', 'u-lec-2', 'Second inserted', 35, '[]', 'PENDING', ?, ?, 1)`
+      ).run("req-00001111", fixedTs, fixedTs);
+
+      const coordList = listCoordinatorRequests(db, { status: "PENDING" }) as Array<{ id: string }>;
+      const ids = coordList.map((r) => r.id);
+      expect(ids.indexOf("req-zzzz9999")).toBeLessThan(ids.indexOf("req-00001111"));
+
+      // Insert two room_changes for ses-1 in the exact same millisecond (approve room0 -> room1, then reassign room1 -> room2)
+      const seedRooms = db.prepare("SELECT id, code FROM rooms ORDER BY id ASC LIMIT 3").all() as Array<{
+        id: string;
+        code: string;
+      }>;
+      const [room0, room1, room2] = seedRooms;
+      if (!room0 || !room1 || !room2) {
+        throw new Error("Expected at least 3 seeded rooms");
+      }
+      db.prepare("UPDATE change_requests SET status = 'APPROVED' WHERE id = 'req-zzzz9999'").run();
+      db.prepare("UPDATE sessions SET room_id = ? WHERE id = 'ses-1'").run(room2.id);
+      db.prepare(
+        `INSERT INTO room_changes (id, request_id, session_id, old_room_id, new_room_id, approved_by, applied_at, start_time, end_time)
+         VALUES ('rc-zzzz1', 'req-zzzz9999', 'ses-1', ?, ?, 'u-coord-1', ?, '2026-12-02T07:30:00+07:00', '2026-12-02T09:30:00+07:00')`
+      ).run(room0.id, room1.id, fixedTs);
+      db.prepare(
+        `INSERT INTO room_changes (id, request_id, session_id, old_room_id, new_room_id, approved_by, applied_at, start_time, end_time)
+         VALUES ('rc-00002', 'req-zzzz9999', 'ses-1', ?, ?, 'u-coord-1', ?, '2026-12-02T07:30:00+07:00', '2026-12-02T09:30:00+07:00')`
+      ).run(room1.id, room2.id, fixedTs);
+
+      const stuSessions = getStudentSessions(db, "u-stu-1") as Array<{ id: string; last_old_room_code: string }>;
+      const ses1 = stuSessions.find((s) => s.id === "ses-1")!;
+      expect(ses1.last_old_room_code).toBe(room1.code);
+
+      const detail = getStudentSessionDetail(db, "u-stu-1", "ses-1");
+      expect((detail.changes[0] as { id: string }).id).toBe("rc-00002");
+    } finally {
+      db.close();
+    }
+  });
+});

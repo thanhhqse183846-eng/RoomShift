@@ -412,7 +412,7 @@ function migrateExistingSchema(db: DatabaseSync): void {
           version INTEGER NOT NULL DEFAULT 1
         );
         INSERT INTO change_requests_new (id, session_id, requester_id, reason, student_count, required_features_json, status, claimed_by, claimed_at, created_at, updated_at, version)
-        SELECT id, session_id, requester_id, reason, student_count, required_features_json, status, ${claimedBySelect}, ${claimedAtSelect}, created_at, updated_at, version FROM change_requests;
+        SELECT id, session_id, requester_id, reason, student_count, required_features_json, status, ${claimedBySelect}, ${claimedAtSelect}, created_at, updated_at, version FROM change_requests ORDER BY rowid ASC;
         DROP TABLE change_requests;
         ALTER TABLE change_requests_new RENAME TO change_requests;
       `);
@@ -446,7 +446,7 @@ function migrateExistingSchema(db: DatabaseSync): void {
           end_time TEXT NOT NULL
         );
         INSERT INTO room_changes_new (id, request_id, session_id, old_room_id, new_room_id, approved_by, applied_at, start_time, end_time)
-        SELECT id, request_id, session_id, old_room_id, new_room_id, approved_by, applied_at, start_time, end_time FROM room_changes;
+        SELECT id, request_id, session_id, old_room_id, new_room_id, approved_by, applied_at, start_time, end_time FROM room_changes ORDER BY rowid ASC;
         DROP TABLE room_changes;
         ALTER TABLE room_changes_new RENAME TO room_changes;
       `);

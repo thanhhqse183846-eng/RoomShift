@@ -239,7 +239,7 @@ export function getLecturerRequests(db: DatabaseSync, lecturerId: string) {
        JOIN rooms r ON r.id = s.room_id
        JOIN campuses cp ON cp.id = r.campus_id
        WHERE cr.requester_id = ?
-       ORDER BY cr.updated_at DESC`
+       ORDER BY cr.updated_at DESC, cr.rowid DESC`
     )
     .all(lecturerId);
 }
@@ -316,7 +316,7 @@ export function getRequestDetail(
        FROM request_events re
        JOIN users u ON u.id = re.actor_id
        WHERE re.request_id = ?
-       ORDER BY re.created_at ASC`
+       ORDER BY re.created_at ASC, re.rowid ASC`
     )
     .all(requestId);
 
@@ -1225,7 +1225,7 @@ export function getStudentSessions(db: DatabaseSync, studentId: string) {
               (SELECT old_r.code FROM room_changes rc
                JOIN rooms old_r ON old_r.id = rc.old_room_id
                WHERE rc.session_id = s.id
-               ORDER BY rc.applied_at DESC LIMIT 1) as last_old_room_code
+               ORDER BY rc.applied_at DESC, rc.rowid DESC LIMIT 1) as last_old_room_code
        FROM sessions s
        JOIN enrollments e ON e.class_id = s.class_id AND e.student_id = ?
        JOIN classes c ON c.id = s.class_id
@@ -1273,7 +1273,7 @@ export function getStudentSessionDetail(db: DatabaseSync, studentId: string, ses
        JOIN rooms old_r ON old_r.id = rc.old_room_id
        JOIN rooms new_r ON new_r.id = rc.new_room_id
        WHERE rc.session_id = ?
-       ORDER BY rc.applied_at DESC`
+       ORDER BY rc.applied_at DESC, rc.rowid DESC`
     )
     .all(sessionId);
 
@@ -1312,7 +1312,7 @@ export function getStudentNotifications(db: DatabaseSync, studentId: string) {
        JOIN rooms old_r ON old_r.id = rc.old_room_id
        JOIN rooms new_r ON new_r.id = rc.new_room_id
        WHERE n.user_id = ?
-       ORDER BY n.created_at DESC`
+       ORDER BY n.created_at DESC, n.rowid DESC`
     )
     .all(studentId);
 }
@@ -1344,7 +1344,7 @@ export function getUserNotifications(db: DatabaseSync, userId: string) {
       `SELECT id, user_id, request_id, event_type, title, message, created_at, read_at
        FROM user_notifications
        WHERE user_id = ?
-       ORDER BY created_at DESC`
+       ORDER BY created_at DESC, rowid DESC`
     )
     .all(userId);
 }
