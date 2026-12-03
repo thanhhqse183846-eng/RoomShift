@@ -31,6 +31,8 @@
 
 ## Kết quả đã đọc lại từ GitHub
 
+Bổ sung ngày 2026-12-04 cho ứng dụng Next.js trong repo RoomShift: đồng bộ mặc định 12 giờ, endpoint/UI rút yêu cầu, kiểm tra lại quyền và trạng thái trong transaction, giữ lịch học, ghi lịch sử/audit và báo cho chủ claim. HTTP dùng giờ server, không tin `referenceNowIso` gửi từ client. Migration SQLite giữ claim, bản ghi con và index; thứ tự các yêu cầu cùng timestamp dùng thứ tự ghi vào database. Dữ liệu demo mới có buổi học còn hạn gửi. 12 kiểm thử liên quan và typecheck đã đạt ở local; kết quả toàn bộ suite/build được lấy từ CI của [PR #49](https://github.com/thanhhqse183846-eng/RoomShift/pull/49).
+
 | Lớp kiểm tra | Kết quả | Bằng chứng |
 |---|---|---|
 | Backend H2, HTTP và build | 14 ca đạt; 1 smoke test Testcontainers tùy chọn được skip theo cấu hình cũ | [CI backend](https://github.com/thanhhqse183846-eng/RoomShift-BE/actions/runs/47119533266), head `e08e08f` |
