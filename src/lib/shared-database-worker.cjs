@@ -11,7 +11,7 @@ async function execute({ operation, sql, args }) {
   // Initialize within the request error boundary so configuration/import errors
   // wake the caller instead of leaving it blocked until the timeout.
   if (!client) {
-    const { createClient } = require('@libsql/client');
+    const { createClient } = require(workerData.url.startsWith('file:') ? '@libsql/client' : '@libsql/client/http');
     client = createClient({ ...workerData, intMode: 'number' });
   }
   if (operation === 'exec') {

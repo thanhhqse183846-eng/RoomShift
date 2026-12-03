@@ -9,6 +9,8 @@ Scope: existing Next.js application deployed at roomshift-blond.vercel.app. Keep
 3. An actual SQLite trigger caused notification insertion to fail after approval. Repeating the same approval left the student inbox empty. Idempotent approval now retries the outbox; tests assert one room change and exactly one notification per enrolled recipient, none for another class.
 4. UTC notification timestamps displayed as UTC wall time; a UTC session crossing the Vietnam day boundary was missing from the local-date filter. Shared formatting and the coordinator date filter now use Vietnam time.
 5. Removed `(US-27)` from the system settings heading. Chromium confirmed Be Vietnam Pro loads correctly. Retained that font, both themes and layout; raised 10/11px labels to 12px and improved muted/accent text contrast.
+6. Existing signed cookies retained coordinator access after account deactivation, deletion or role revocation. Three failing tests reproduced this. Authentication now revalidates the current active account and role against shared storage on every authenticated request.
+7. Preview runtime logs reported a missing native SDK loader. Remote connections now explicitly use the official HTTP entry, while file-backed adapter tests retain the Node/native entry. This avoids a native runtime dependency for Turso.
 
 ## Verification completed before publishing
 
