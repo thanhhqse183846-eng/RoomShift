@@ -20,6 +20,9 @@ data/*.sqlite*
 .env
 .env*.local
 
+# Vercel local link metadata (per-developer account, never commit)
+.vercel/
+
 # Logs & OS
 *.log
 .DS_Store
@@ -31,3 +34,7 @@ open-sdlc-skills/
 # Independent RoomShift 2.0 repositories (not nested/submodules)
 RoomShift-FE/
 RoomShift-BE/
+
+2026-12-02-admin-usecase2-continuation.md
+.worktrees/
+.superpowers/

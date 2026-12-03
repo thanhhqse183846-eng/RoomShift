@@ -1,17 +1,12 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Building2, LogOut } from "lucide-react";
+import { BrandMark } from "@/components/BrandMark";
 import { LoginView, type AuthUser } from "@/components/LoginView";
 import { LecturerDashboard } from "@/components/LecturerDashboard";
 import { CoordinatorDashboard } from "@/components/CoordinatorDashboard";
 import { StudentDashboard } from "@/components/StudentDashboard";
-
-const ROLE_LABELS: Record<AuthUser["role"], string> = {
-  LECTURER: "Giảng viên",
-  COORDINATOR: "Điều phối viên",
-  STUDENT: "Sinh viên",
-};
+import { AdminDashboard } from "@/components/AdminDashboard";
 
 export default function HomePage() {
   const [user, setUser] = useState<AuthUser | null>(null);
@@ -35,8 +30,19 @@ export default function HomePage() {
 
   if (checking) {
     return (
-      <div role="status" className="flex min-h-screen items-center justify-center text-sm text-slate-600">
-        Đang kiểm tra phiên đăng nhập...
+      <div
+        role="status"
+        className="flex min-h-screen flex-col items-center justify-center gap-4 px-4"
+        style={{ backgroundColor: "var(--rs-bg)" }}
+      >
+        <BrandMark size="lg" />
+        <div
+          className="flex items-center gap-2 text-sm font-medium"
+          style={{ color: "var(--rs-text-secondary)" }}
+        >
+          <span className="rs-live-dot" aria-hidden="true" />
+          <span>Đang kiểm tra phiên đăng nhập...</span>
+        </div>
       </div>
     );
   }
@@ -45,38 +51,17 @@ export default function HomePage() {
     return <LoginView onSuccess={setUser} />;
   }
 
-  return (
-    <div className="min-h-screen bg-slate-50">
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-600 text-white">
-              <Building2 className="h-5 w-5" aria-hidden="true" />
-            </div>
-            <div>
-              <h1 className="text-base font-bold text-slate-900">RoomShift</h1>
-              <p className="text-xs text-slate-500">
-                {user.name} • <span className="font-semibold text-blue-700">{ROLE_LABELS[user.role]}</span>
-              </p>
-            </div>
-          </div>
+  if (user.role === "LECTURER") {
+    return <LecturerDashboard user={user} onLogout={() => void handleLogout()} />;
+  }
 
-          <button
-            type="button"
-            onClick={() => void handleLogout()}
-            className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-            Đăng xuất
-          </button>
-        </div>
-      </header>
+  if (user.role === "COORDINATOR") {
+    return <CoordinatorDashboard user={user} onLogout={() => void handleLogout()} />;
+  }
 
-      <main className="mx-auto max-w-5xl px-4 py-6">
-        {user.role === "LECTURER" && <LecturerDashboard />}
-        {user.role === "COORDINATOR" && <CoordinatorDashboard />}
-        {user.role === "STUDENT" && <StudentDashboard />}
-      </main>
-    </div>
-  );
+  if (user.role === "ADMIN") {
+    return <AdminDashboard user={user} onLogout={() => void handleLogout()} />;
+  }
+
+  return <StudentDashboard user={user} onLogout={() => void handleLogout()} />;
 }

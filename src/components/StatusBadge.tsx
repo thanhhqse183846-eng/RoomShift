@@ -1,41 +1,88 @@
 "use client";
 
-import { CheckCircle2, Clock, AlertTriangle } from "lucide-react";
+import { CheckCircle2, Clock, AlertTriangle, XCircle, TimerOff } from "lucide-react";
 
 const STATUS_MAP: Record<
   string,
-  { label: string; classes: string; Icon: typeof Clock }
+  {
+    label: string;
+    shortLabel: string;
+    color: string;
+    bg: string;
+    border: string;
+    Icon: typeof Clock;
+  }
 > = {
   PENDING: {
     label: "Đang chờ (PENDING)",
-    classes: "bg-amber-50 text-amber-900 border-amber-300",
+    shortLabel: "Đang chờ",
+    color: "var(--rs-amber)",
+    bg: "var(--rs-amber-soft)",
+    border: "var(--rs-amber-border)",
     Icon: Clock,
   },
   NEEDS_REVISION: {
     label: "Cần bổ sung (NEEDS_REVISION)",
-    classes: "bg-rose-50 text-rose-900 border-rose-300",
+    shortLabel: "Cần bổ sung",
+    color: "var(--rs-rose)",
+    bg: "var(--rs-rose-soft)",
+    border: "var(--rs-rose-border)",
     Icon: AlertTriangle,
   },
   APPROVED: {
     label: "Đã duyệt (APPROVED)",
-    classes: "bg-emerald-50 text-emerald-900 border-emerald-300",
+    shortLabel: "Đã duyệt",
+    color: "var(--rs-emerald)",
+    bg: "var(--rs-emerald-soft)",
+    border: "var(--rs-emerald-border)",
     Icon: CheckCircle2,
+  },
+  REJECTED: {
+    label: "Từ chối (REJECTED)",
+    shortLabel: "Từ chối",
+    color: "var(--rs-text-secondary)",
+    bg: "var(--rs-surface-2)",
+    border: "var(--rs-border-strong)",
+    Icon: XCircle,
+  },
+  EXPIRED: {
+    label: "Hết hạn (EXPIRED)",
+    shortLabel: "Hết hạn",
+    color: "var(--rs-text-muted)",
+    bg: "var(--rs-surface-2)",
+    border: "var(--rs-border)",
+    Icon: TimerOff,
   },
 };
 
-export function StatusBadge({ status }: { status: string }) {
+export function StatusBadge({
+  status,
+  compact = false,
+}: {
+  status: string;
+  compact?: boolean;
+}) {
   const cfg = STATUS_MAP[status] ?? {
     label: status,
-    classes: "bg-slate-100 text-slate-800 border-slate-300",
+    shortLabel: status,
+    color: "var(--rs-text-secondary)",
+    bg: "var(--rs-surface-2)",
+    border: "var(--rs-border)",
     Icon: Clock,
   };
   const Icon = cfg.Icon;
+
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${cfg.classes}`}
+      className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold tracking-tight"
+      style={{
+        color: cfg.color,
+        backgroundColor: cfg.bg,
+        borderColor: cfg.border,
+      }}
     >
       <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-      <span>{cfg.label}</span>
+      <span>{compact ? cfg.shortLabel : cfg.label}</span>
     </span>
   );
 }
