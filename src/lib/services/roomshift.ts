@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { hashPassword } from "../db";
+import { hashPassword, verifyPassword } from "../db";
 import { getFeatureLabel } from "../format";
 import type { Role } from "../schemas";
 
@@ -55,7 +55,12 @@ export function authenticateUser(
 
   if (!row) return null;
   if (row.is_active !== 1) return null;
-  if (row.password_hash !== hashPassword(password)) return null;
+  if (!verifyPassword(password, row.password_hash)) return null;
+
+  if (!row.password_hash.startsWith("scrypt:")) {
+    db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hashPassword(password), row.id);
+  }
+
   return { id: row.id, name: row.name, email: row.email, role: row.role };
 }
 

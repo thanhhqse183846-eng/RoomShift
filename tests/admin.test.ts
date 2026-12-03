@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { DatabaseSync } from "node:sqlite";
-import { createDb, hashPassword, initSchema, seedDatabase } from "@/lib/db";
+import { createDb, hashPassword, initSchema, seedDatabase, verifyPassword } from "@/lib/db";
 import { SESSION_COOKIE_NAME, signSessionToken, type SessionUser } from "@/lib/auth";
 import { RoleSchema } from "@/lib/schemas";
 import {
@@ -866,11 +866,12 @@ describe("US-26 User & Role Management and US-27 System Settings (Task 4)", () =
     expect(created.is_active).toBe(1);
     expect("password_hash" in created).toBe(false);
 
-    // Stored hash matches hashPassword and authenticates cleanly
+    // Stored hash is scrypt-hashed, verifies via verifyPassword, and authenticates cleanly
     const rawRow = db
       .prepare("SELECT password_hash, is_active FROM users WHERE id = ?")
       .get(created.id) as { password_hash: string; is_active: number };
-    expect(rawRow.password_hash).toBe(hashPassword("Password@123"));
+    expect(rawRow.password_hash.startsWith("scrypt:")).toBe(true);
+    expect(verifyPassword("Password@123", rawRow.password_hash)).toBe(true);
     expect(rawRow.is_active).toBe(1);
     expect(authenticateUser(db, "newlec@roomshift.edu.vn", "Password@123")?.id).toBe(created.id);
 

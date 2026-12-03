@@ -4,8 +4,40 @@ import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 
-export function hashPassword(password: string): string {
+const SCRYPT_KEYLEN = 64;
+
+function legacyHashPassword(password: string): string {
   return crypto.createHash("sha256").update(`roomshift:${password}`).digest("hex");
+}
+
+/** Hash a plaintext password with a random 16-byte salt using scrypt. */
+export function hashPassword(password: string): string {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const derived = crypto.scryptSync(password, salt, SCRYPT_KEYLEN).toString("hex");
+  return `scrypt:${salt}:${derived}`;
+}
+
+/** Verify a plaintext password against a scrypt or legacy SHA-256 stored hash. */
+export function verifyPassword(password: string, storedHash: string): boolean {
+  if (storedHash.startsWith("scrypt:")) {
+    const parts = storedHash.split(":");
+    if (parts.length !== 3) return false;
+    const [, salt, keyHex] = parts;
+    if (!salt || !keyHex || keyHex.length !== SCRYPT_KEYLEN * 2 || !/^[0-9a-f]+$/i.test(keyHex)) {
+      return false;
+    }
+    const expected = Buffer.from(keyHex, "hex");
+    const derived = crypto.scryptSync(password, salt, SCRYPT_KEYLEN);
+    return expected.length === derived.length && crypto.timingSafeEqual(expected, derived);
+  }
+
+  const legacyHex = legacyHashPassword(password);
+  if (storedHash.length !== legacyHex.length || !/^[0-9a-f]+$/i.test(storedHash)) {
+    return false;
+  }
+  const expected = Buffer.from(storedHash, "hex");
+  const actual = Buffer.from(legacyHex, "hex");
+  return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
 }
 
 /**
