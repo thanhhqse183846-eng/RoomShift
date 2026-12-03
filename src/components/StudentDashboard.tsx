@@ -10,6 +10,7 @@ import {
   CheckCheck,
   Clock,
   Compass,
+  Download,
   MapPin,
   RefreshCw,
   RotateCcw,
@@ -311,10 +312,25 @@ export function StudentDashboard({
 
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
               <section aria-labelledby="stu-schedule-heading" className="space-y-4 lg:col-span-7">
-                <h2 id="stu-schedule-heading" className="flex items-center gap-2 text-base font-bold" style={{ color: "var(--rs-text)" }}>
-                  <Calendar className="h-4 w-4" style={{ color: "var(--rs-primary)" }} />
-                  <span>Lịch học hiện hành ({sessions.length})</span>
-                </h2>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 id="stu-schedule-heading" className="flex items-center gap-2 text-base font-bold" style={{ color: "var(--rs-text)" }}>
+                    <Calendar className="h-4 w-4" style={{ color: "var(--rs-primary)" }} />
+                    <span>Lịch học hiện hành ({sessions.length})</span>
+                  </h2>
+                  <a
+                    href="/api/student/sessions/ics"
+                    download
+                    className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-all hover:opacity-90"
+                    style={{
+                      backgroundColor: "var(--rs-surface-2)",
+                      borderColor: "var(--rs-border)",
+                      color: "var(--rs-text)",
+                    }}
+                  >
+                    <Download className="h-3.5 w-3.5" style={{ color: "var(--rs-primary)" }} aria-hidden="true" />
+                    <span>Xuất lịch (.ics)</span>
+                  </a>
+                </div>
 
                 {sessions.length === 0 ? (
                   <div className="rs-card rounded-2xl border-dashed p-10 text-center text-sm" style={{ color: "var(--rs-text-muted)" }}>

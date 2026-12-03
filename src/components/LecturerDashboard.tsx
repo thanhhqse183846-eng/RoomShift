@@ -12,6 +12,7 @@ import {
   CheckCircle2,
   ClipboardList,
   Clock,
+  Download,
   FileEdit,
   Minus,
   Plus,
@@ -440,7 +441,20 @@ export function LecturerDashboard({
                   Chọn buổi học để tạo yêu cầu đổi phòng hoặc theo dõi hồ sơ đang mở
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <a
+                  href="/api/lecturer/sessions/ics"
+                  download
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-all hover:opacity-90"
+                  style={{
+                    backgroundColor: "var(--rs-surface-2)",
+                    borderColor: "var(--rs-border)",
+                    color: "var(--rs-text)",
+                  }}
+                >
+                  <Download className="h-3.5 w-3.5" style={{ color: "var(--rs-primary)" }} aria-hidden="true" />
+                  <span>Xuất lịch (.ics)</span>
+                </a>
                 <input
                   type="date"
                   aria-label="Lọc theo ngày"

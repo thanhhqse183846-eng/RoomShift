@@ -1,7 +1,8 @@
 import crypto from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createDb, hashPassword, seedDatabase, verifyPassword } from "@/lib/db";
+import { SESSION_COOKIE_NAME, signSessionToken, type SessionUser } from "@/lib/auth";
 import { CancelRequestSchema, ChangePasswordInputSchema } from "@/lib/schemas";
 import {
   checkLoginRateLimit,
@@ -9,6 +10,9 @@ import {
   recordLoginFailure,
 } from "@/lib/rate-limit";
 import { POST as loginPost } from "@/app/api/auth/login/route";
+import { GET as lecturerSessionsIcsGet } from "@/app/api/lecturer/sessions/ics/route";
+import { GET as studentSessionsIcsGet } from "@/app/api/student/sessions/ics/route";
+import { buildSessionsIcs, type IcsSessionItem } from "@/lib/ics";
 import {
   authenticateUser,
   cancelChangeRequest,
@@ -16,6 +20,19 @@ import {
   createChangeRequest,
   DomainError,
 } from "@/lib/services/roomshift";
+
+let mockSessionUser: SessionUser | null = null;
+
+vi.mock("next/headers", () => ({
+  cookies: async () => ({
+    get: (name: string) => {
+      if (name === SESSION_COOKIE_NAME && mockSessionUser) {
+        return { value: signSessionToken(mockSessionUser) };
+      }
+      return undefined;
+    },
+  }),
+}));
 
 function legacySha256(password: string): string {
   return crypto.createHash("sha256").update(`roomshift:${password}`).digest("hex");
@@ -485,5 +502,138 @@ describe("Task 4: Lecturer self-cancel request", () => {
     expect(CancelRequestSchema.safeParse({}).success).toBe(true);
     expect(CancelRequestSchema.safeParse({ reason: "Thay đổi kế hoạch" }).success).toBe(true);
     expect(CancelRequestSchema.safeParse({ reason: "a".repeat(501) }).success).toBe(false);
+  });
+});
+
+describe("Task 5: RFC 5545 .ics calendar export", () => {
+  const openDbs: DatabaseSync[] = [];
+  const globalForDb = globalThis as unknown as { __roomshiftDb?: DatabaseSync };
+  let previousGlobalDb: DatabaseSync | undefined;
+
+  function setupSeededDb(): DatabaseSync {
+    previousGlobalDb = globalForDb.__roomshiftDb;
+    const db = createDb(":memory:");
+    seedDatabase(db);
+    openDbs.push(db);
+    globalForDb.__roomshiftDb = db;
+    return db;
+  }
+
+  afterEach(() => {
+    mockSessionUser = null;
+    if (openDbs.length > 0) {
+      globalForDb.__roomshiftDb = previousGlobalDb;
+      while (openDbs.length > 0) {
+        openDbs.pop()?.close();
+      }
+    }
+  });
+
+  it("buildSessionsIcs outputs valid RFC 5545 VCALENDAR/VEVENT with CRLF, UTC timestamps, and escaped text", () => {
+    const items: IcsSessionItem[] = [
+      {
+        id: "ses-ics-1",
+        start_time: "2026-12-02T07:30:00+07:00",
+        end_time: "2026-12-02T09:30:00+07:00",
+        class_code: "SE101",
+        class_name: "Công nghệ phần mềm, Nhóm 1; Ca sáng\\A",
+        room_code: "B101",
+        building: "Tòa B, Khu 1",
+        floor: "Tầng 1; Cánh Đông",
+        campus_name: "Cơ sở chính\nQuận 1",
+        lecturer_name: "TS. Nguyễn Văn A",
+      },
+    ];
+
+    const ics = buildSessionsIcs(items, "Lịch học, RoomShift; 2026");
+
+    expect(ics.startsWith("BEGIN:VCALENDAR\r\n")).toBe(true);
+    expect(ics.endsWith("END:VCALENDAR\r\n")).toBe(true);
+    // Every LF must be preceded by CR
+    expect(ics.replace(/\r\n/g, "")).not.toContain("\n");
+
+    expect(ics).toContain("VERSION:2.0\r\n");
+    expect(ics).toContain("X-WR-CALNAME:Lịch học\\, RoomShift\\; 2026\r\n");
+    expect(ics).toContain("BEGIN:VEVENT\r\n");
+    expect(ics).toContain("UID:ses-ics-1@roomshift.edu.vn\r\n");
+    expect(ics).toMatch(/DTSTAMP:\d{8}T\d{6}Z\r\n/);
+    expect(ics).toContain("DTSTART:20261202T003000Z\r\n");
+    expect(ics).toContain("DTEND:20261202T023000Z\r\n");
+    expect(ics).toContain("SUMMARY:[SE101] Công nghệ phần mềm\\, Nhóm 1\\; Ca sáng\\\\A\r\n");
+    expect(ics).toContain("LOCATION:B101 - Tòa B\\, Khu 1\\, Tầng 1\\; Cánh Đông\\, Cơ sở chính\\nQuận 1\r\n");
+    expect(ics).toContain("DESCRIPTION:");
+    expect(ics).toContain("END:VEVENT\r\n");
+  });
+
+  it("buildSessionsIcs handles an empty session list cleanly", () => {
+    const ics = buildSessionsIcs([], "Lịch trống");
+    expect(ics.startsWith("BEGIN:VCALENDAR\r\n")).toBe(true);
+    expect(ics.endsWith("END:VCALENDAR\r\n")).toBe(true);
+    expect(ics).not.toContain("BEGIN:VEVENT");
+  });
+
+  it("GET /api/lecturer/sessions/ics enforces LECTURER role and returns downloadable .ics calendar", async () => {
+    setupSeededDb();
+
+    mockSessionUser = null;
+    expect((await lecturerSessionsIcsGet()).status).toBe(401);
+
+    mockSessionUser = {
+      id: "u-stu-1",
+      name: "Student One",
+      email: "student1@roomshift.edu.vn",
+      role: "STUDENT",
+    };
+    expect((await lecturerSessionsIcsGet()).status).toBe(403);
+
+    mockSessionUser = {
+      id: "u-lec-1",
+      name: "TS. Trần Minh Tuấn",
+      email: "lecturer1@roomshift.edu.vn",
+      role: "LECTURER",
+    };
+    const res = await lecturerSessionsIcsGet();
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("text/calendar; charset=utf-8");
+    expect(res.headers.get("content-disposition")).toMatch(/^attachment; filename=".*\.ics"$/);
+
+    const body = await res.text();
+    expect(body.startsWith("BEGIN:VCALENDAR\r\n")).toBe(true);
+    expect(body).toContain("BEGIN:VEVENT\r\n");
+    expect(body).toContain("UID:ses-1@roomshift.edu.vn\r\n");
+    expect(body).toContain("DTSTART:20261202T003000Z\r\n");
+    expect(body.endsWith("END:VCALENDAR\r\n")).toBe(true);
+  });
+
+  it("GET /api/student/sessions/ics enforces STUDENT role and returns downloadable .ics calendar", async () => {
+    setupSeededDb();
+
+    mockSessionUser = null;
+    expect((await studentSessionsIcsGet()).status).toBe(401);
+
+    mockSessionUser = {
+      id: "u-lec-1",
+      name: "TS. Trần Minh Tuấn",
+      email: "lecturer1@roomshift.edu.vn",
+      role: "LECTURER",
+    };
+    expect((await studentSessionsIcsGet()).status).toBe(403);
+
+    mockSessionUser = {
+      id: "u-stu-1",
+      name: "Nguyễn Hải An",
+      email: "student1@roomshift.edu.vn",
+      role: "STUDENT",
+    };
+    const res = await studentSessionsIcsGet();
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("text/calendar; charset=utf-8");
+    expect(res.headers.get("content-disposition")).toMatch(/^attachment; filename=".*\.ics"$/);
+
+    const body = await res.text();
+    expect(body.startsWith("BEGIN:VCALENDAR\r\n")).toBe(true);
+    expect(body).toContain("BEGIN:VEVENT\r\n");
+    expect(body).toContain("UID:ses-1@roomshift.edu.vn\r\n");
+    expect(body.endsWith("END:VCALENDAR\r\n")).toBe(true);
   });
 });
