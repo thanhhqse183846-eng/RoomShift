@@ -16,6 +16,7 @@ Scope: existing Next.js application deployed at roomshift-blond.vercel.app. Keep
 
 - Three real Chromium flows passed against an isolated production build and a new SQLite database: response ordering; lecturer UI submit → coordinator UI claim/approve → reload → lecturer/student schedule and inbox; UI rejection with no schedule/student-notification change, HTTP ownership/role checks, claim exclusion and repeated rejection.
 - Screenshots captured for submission, selection, approval, student inbox, reloaded lecturer schedule, rejection and filter ordering. CI retains `test-results/` as the `school-acceptance-browser-evidence` artifact.
+- `ROOMSHIFT_E2E_BASE_URL` runs the same browser assertions against a deployed URL without starting/rebuilding a local server. It exercises seeded synthetic demo accounts/sessions; it must not be aimed at institutional live data without isolated fixtures.
 - Shared adapter tests use independent libSQL clients and reconnect: visibility, rollback, atomic approval and unique notifications. A direct read-only check against real Turso verified two connections see schema v1, 8 synthetic users, and FK enforcement enabled.
 - Targeted failing tests were observed before each nontrivial fix. Full regression, build/typecheck and browser CI run on the PR; their result must be recorded from the exact tested commit before claiming acceptance.
 

@@ -1,7 +1,7 @@
 import { test, expect, type Browser, type BrowserContext, type Page } from "@playwright/test";
 
 async function actor(browser: Browser, email: string) {
-  const context = await browser.newContext({ baseURL: "http://localhost:3100" });
+  const context = await browser.newContext({ baseURL: process.env.ROOMSHIFT_E2E_BASE_URL ?? "http://localhost:3100" });
   const response = await context.request.post("/api/auth/login", { data: { email, password: "RoomShift@2026" } });
   expect(response.status()).toBe(200);
   const page = await context.newPage();
