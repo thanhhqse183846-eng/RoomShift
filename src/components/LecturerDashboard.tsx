@@ -81,6 +81,8 @@ interface RoleNotification {
 
 const ACTION_LABELS: Record<string, string> = {
   SUBMITTED: "Gửi yêu cầu mới",
+  CLAIMED: "Điều phối viên nhận xử lý",
+  RELEASED: "Điều phối viên trả lại yêu cầu",
   REQUESTED_REVISION: "Điều phối yêu cầu bổ sung",
   RESUBMITTED: "Giảng viên bổ sung & gửi lại",
   APPROVED: "Đã duyệt đổi phòng",
@@ -106,6 +108,7 @@ export function LecturerDashboard({
 
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [dateFilter, setDateFilter] = useState<string>("");
+  const [minLeadHours, setMinLeadHours] = useState<number>(2);
 
   const [selectedSession, setSelectedSession] = useState<LecturerSession | null>(null);
   const [reason, setReason] = useState("");
@@ -124,10 +127,11 @@ export function LecturerDashboard({
     setLoading(true);
     setError(null);
     try {
-      const [sesRes, reqRes, ntfRes] = await Promise.all([
+      const [sesRes, reqRes, ntfRes, setRes] = await Promise.all([
         fetch("/api/lecturer/sessions"),
         fetch("/api/lecturer/requests"),
         fetch("/api/notifications"),
+        fetch("/api/settings"),
       ]);
       if (!sesRes.ok || !reqRes.ok) {
         throw new Error("Không thể tải dữ liệu giảng dạy");
@@ -135,9 +139,13 @@ export function LecturerDashboard({
       const sesData = await sesRes.json();
       const reqData = await reqRes.json();
       const ntfData = ntfRes.ok ? await ntfRes.json() : { notifications: [] };
+      const setData = setRes.ok ? await setRes.json() : { settings: { minLeadHours: 2 } };
       setSessions(sesData.sessions ?? []);
       setRequests(reqData.requests ?? []);
       setNotifications(ntfData.notifications ?? []);
+      if (typeof setData.settings?.minLeadHours === "number") {
+        setMinLeadHours(setData.settings.minLeadHours);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Đã xảy ra lỗi");
     } finally {
@@ -775,6 +783,12 @@ export function LecturerDashboard({
                 {selectedSession.campus_name} • {selectedSession.building}, {selectedSession.floor} • Hiện tại:{" "}
                 {selectedSession.room_code} ({selectedSession.capacity} chỗ)
               </p>
+              {minLeadHours > 0 && (
+                <p className="mt-2 text-[11px] font-medium" style={{ color: "var(--rs-cyan)" }}>
+                  Lưu ý chính sách (US-05): chỉ gửi được cho buổi chưa diễn ra và trước giờ học tối thiểu{" "}
+                  <strong>{minLeadHours} giờ</strong>.
+                </p>
+              )}
             </div>
 
             <div>

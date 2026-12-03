@@ -138,6 +138,8 @@ export function initSchema(db: DatabaseSync): void {
       student_count INTEGER NOT NULL CHECK (student_count > 0),
       required_features_json TEXT NOT NULL DEFAULT '[]',
       status TEXT NOT NULL CHECK (status IN ('PENDING', 'NEEDS_REVISION', 'APPROVED', 'REJECTED', 'EXPIRED')),
+      claimed_by TEXT REFERENCES users(id),
+      claimed_at TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       version INTEGER NOT NULL DEFAULT 1
@@ -303,6 +305,15 @@ function migrateExistingSchema(db: DatabaseSync): void {
   const campusCols = db.prepare("PRAGMA table_info(campuses)").all() as Array<{ name: string }>;
   if (!campusCols.some((c) => c.name === "is_active")) {
     db.exec("ALTER TABLE campuses ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1");
+  }
+
+  // Ensure change_requests has claimed_by & claimed_at columns (US-10)
+  const crCols = db.prepare("PRAGMA table_info(change_requests)").all() as Array<{ name: string }>;
+  if (!crCols.some((c) => c.name === "claimed_by")) {
+    db.exec("ALTER TABLE change_requests ADD COLUMN claimed_by TEXT REFERENCES users(id)");
+  }
+  if (!crCols.some((c) => c.name === "claimed_at")) {
+    db.exec("ALTER TABLE change_requests ADD COLUMN claimed_at TEXT");
   }
 
   // Upgrade users table CHECK constraint if existing DB lacks 'ADMIN'
