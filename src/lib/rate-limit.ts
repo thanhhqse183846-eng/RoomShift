@@ -60,6 +60,12 @@ export function recordLoginFailure(key: string, nowMs = Date.now()): RateLimitRe
   if (!existing) {
     if (failureStore.size >= MAX_TRACKED_KEYS) {
       pruneExpiredEntries(nowMs);
+      if (failureStore.size >= MAX_TRACKED_KEYS) {
+        const oldestKey = failureStore.keys().next().value;
+        if (oldestKey !== undefined) {
+          failureStore.delete(oldestKey);
+        }
+      }
     }
     failureStore.set(key, { count: 1, resetAt: nowMs + WINDOW_MS });
     return { allowed: true, remaining: MAX_ATTEMPTS - 1, retryAfterSeconds: 0 };

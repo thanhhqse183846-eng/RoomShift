@@ -11,7 +11,17 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
   try {
     const { id } = await context.params;
     const rawBody = await req.text();
-    const body = rawBody ? JSON.parse(rawBody) : {};
+    let body: unknown = {};
+    if (rawBody.trim()) {
+      try {
+        body = JSON.parse(rawBody);
+      } catch (err) {
+        if (err instanceof SyntaxError) {
+          return NextResponse.json({ error: "Dữ liệu JSON không hợp lệ" }, { status: 400 });
+        }
+        throw err;
+      }
+    }
     const input = CancelRequestSchema.parse(body);
     const updated = cancelChangeRequest(getDb(), id, auth.user.id, input.reason);
     return NextResponse.json({ request: updated });

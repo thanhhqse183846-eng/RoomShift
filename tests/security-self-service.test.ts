@@ -1,15 +1,17 @@
 import crypto from "node:crypto";
-import type { DatabaseSync } from "node:sqlite";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createDb, hashPassword, seedDatabase, verifyPassword } from "@/lib/db";
+import { createDb, hashPassword, initSchema, seedDatabase, verifyPassword } from "@/lib/db";
 import { SESSION_COOKIE_NAME, signSessionToken, type SessionUser } from "@/lib/auth";
-import { CancelRequestSchema, ChangePasswordInputSchema } from "@/lib/schemas";
+import { CancelRequestSchema, ChangePasswordInputSchema, LoginInputSchema } from "@/lib/schemas";
 import {
   checkLoginRateLimit,
   clearLoginFailures,
   recordLoginFailure,
 } from "@/lib/rate-limit";
 import { POST as loginPost } from "@/app/api/auth/login/route";
+import { POST as changePasswordPost } from "@/app/api/auth/change-password/route";
+import { POST as cancelRequestPost } from "@/app/api/lecturer/requests/[id]/cancel/route";
 import { GET as lecturerSessionsIcsGet } from "@/app/api/lecturer/sessions/ics/route";
 import { GET as studentSessionsIcsGet } from "@/app/api/student/sessions/ics/route";
 import { buildSessionsIcs, type IcsSessionItem } from "@/lib/ics";
@@ -139,17 +141,25 @@ describe("Task 1: scrypt Password Hashing & Legacy Migration", () => {
 
 describe("Task 2: changeUserPassword", () => {
   const openDbs: DatabaseSync[] = [];
+  const globalForDb = globalThis as unknown as { __roomshiftDb?: DatabaseSync };
+  let previousGlobalDb: DatabaseSync | undefined;
 
   function setupSeededDb(): DatabaseSync {
+    previousGlobalDb = globalForDb.__roomshiftDb;
     const db = createDb(":memory:");
     seedDatabase(db);
     openDbs.push(db);
+    globalForDb.__roomshiftDb = db;
     return db;
   }
 
   afterEach(() => {
-    while (openDbs.length > 0) {
-      openDbs.pop()?.close();
+    mockSessionUser = null;
+    if (openDbs.length > 0) {
+      globalForDb.__roomshiftDb = previousGlobalDb;
+      while (openDbs.length > 0) {
+        openDbs.pop()?.close();
+      }
     }
   });
 
@@ -238,6 +248,73 @@ describe("Task 2: changeUserPassword", () => {
         confirmPassword: "SamePassword1",
       }).success
     ).toBe(false);
+
+    expect(
+      ChangePasswordInputSchema.safeParse({
+        currentPassword: "a".repeat(129),
+        newPassword: "NewPassword1",
+        confirmPassword: "NewPassword1",
+      }).success
+    ).toBe(false);
+
+    expect(
+      LoginInputSchema.safeParse({
+        email: "lecturer1@roomshift.edu.vn",
+        password: "a".repeat(129),
+      }).success
+    ).toBe(false);
+  });
+
+  it("POST /api/auth/change-password enforces auth (401), validates input (400), and updates password (200)", async () => {
+    const db = setupSeededDb();
+
+    const makeReq = (payload: unknown) =>
+      new Request("http://localhost/api/auth/change-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+
+    // Unauthenticated -> 401
+    mockSessionUser = null;
+    const unauthRes = await changePasswordPost(
+      makeReq({
+        currentPassword: "RoomShift@2026",
+        newPassword: "NewSecret@2026",
+        confirmPassword: "NewSecret@2026",
+      })
+    );
+    expect(unauthRes.status).toBe(401);
+
+    // Authenticated as lecturer1
+    mockSessionUser = {
+      id: "u-lec-1",
+      name: "TS. Trần Minh Tuấn",
+      email: "lecturer1@roomshift.edu.vn",
+      role: "LECTURER",
+    };
+
+    // Invalid payload (newPassword too short) -> 400
+    const badRes = await changePasswordPost(
+      makeReq({
+        currentPassword: "RoomShift@2026",
+        newPassword: "short",
+        confirmPassword: "short",
+      })
+    );
+    expect(badRes.status).toBe(400);
+
+    // Valid payload -> 200 and password updated in DB
+    const okRes = await changePasswordPost(
+      makeReq({
+        currentPassword: "RoomShift@2026",
+        newPassword: "NewSecret@2026",
+        confirmPassword: "NewSecret@2026",
+      })
+    );
+    expect(okRes.status).toBe(200);
+    expect(authenticateUser(db, "lecturer1@roomshift.edu.vn", "RoomShift@2026")).toBeNull();
+    expect(authenticateUser(db, "lecturer1@roomshift.edu.vn", "NewSecret@2026")?.id).toBe("u-lec-1");
   });
 });
 
@@ -374,21 +451,55 @@ describe("Task 3: login rate limiter", () => {
     const otherEmailRes = await loginPost(makeLoginReq("student1@roomshift.edu.vn", "RoomShift@2026"));
     expect(otherEmailRes.status).toBe(200);
   });
+
+  it("evicts oldest tracked entry when MAX_TRACKED_KEYS (2000) is reached without expired entries", () => {
+    const t0 = 1_700_000_000_000;
+    const prefix = "evict-test:";
+
+    for (let i = 0; i < 2000; i++) {
+      const k = `${prefix}${i}`;
+      trackedKeys.push(k);
+      recordLoginFailure(k, t0);
+    }
+
+    // Oldest key is currently tracked (remaining: 4)
+    expect(checkLoginRateLimit(`${prefix}0`, t0).remaining).toBe(4);
+
+    // Adding 2001st active key when none are expired must evict the oldest key
+    const overflowKey = `${prefix}2000`;
+    trackedKeys.push(overflowKey);
+    recordLoginFailure(overflowKey, t0 + 100);
+
+    expect(checkLoginRateLimit(`${prefix}0`, t0 + 100)).toEqual({
+      allowed: true,
+      remaining: 5,
+      retryAfterSeconds: 0,
+    });
+    expect(checkLoginRateLimit(overflowKey, t0 + 100).remaining).toBe(4);
+  });
 });
 
 describe("Task 4: Lecturer self-cancel request", () => {
   const openDbs: DatabaseSync[] = [];
+  const globalForDb = globalThis as unknown as { __roomshiftDb?: DatabaseSync };
+  let previousGlobalDb: DatabaseSync | undefined;
 
   function setupSeededDb(): DatabaseSync {
+    previousGlobalDb = globalForDb.__roomshiftDb;
     const db = createDb(":memory:");
     seedDatabase(db);
     openDbs.push(db);
+    globalForDb.__roomshiftDb = db;
     return db;
   }
 
   afterEach(() => {
-    while (openDbs.length > 0) {
-      openDbs.pop()?.close();
+    mockSessionUser = null;
+    if (openDbs.length > 0) {
+      globalForDb.__roomshiftDb = previousGlobalDb;
+      while (openDbs.length > 0) {
+        openDbs.pop()?.close();
+      }
     }
   });
 
@@ -503,6 +614,207 @@ describe("Task 4: Lecturer self-cancel request", () => {
     expect(CancelRequestSchema.safeParse({ reason: "Thay đổi kế hoạch" }).success).toBe(true);
     expect(CancelRequestSchema.safeParse({ reason: "a".repeat(501) }).success).toBe(false);
   });
+
+  it("initSchema non-destructively migrates legacy change_requests table lacking CANCELLED while preserving rows", () => {
+    const db = new DatabaseSync(":memory:");
+    openDbs.push(db);
+    db.exec("PRAGMA foreign_keys = ON;");
+
+    // Minimal legacy schema where change_requests CHECK lacks 'CANCELLED'
+    db.exec(`
+      CREATE TABLE users (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        email TEXT NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL,
+        role TEXT NOT NULL,
+        is_active INTEGER NOT NULL DEFAULT 1
+      );
+      CREATE TABLE campuses (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        address TEXT NOT NULL
+      );
+      CREATE TABLE rooms (
+        id TEXT PRIMARY KEY,
+        code TEXT NOT NULL UNIQUE,
+        campus_id TEXT NOT NULL REFERENCES campuses(id),
+        building TEXT NOT NULL,
+        floor TEXT NOT NULL,
+        capacity INTEGER NOT NULL,
+        features_json TEXT NOT NULL DEFAULT '[]'
+      );
+      CREATE TABLE sessions (
+        id TEXT PRIMARY KEY,
+        class_code TEXT NOT NULL,
+        class_name TEXT NOT NULL,
+        lecturer_id TEXT NOT NULL REFERENCES users(id),
+        current_room_id TEXT NOT NULL REFERENCES rooms(id),
+        start_time TEXT NOT NULL,
+        end_time TEXT NOT NULL
+      );
+      CREATE TABLE change_requests (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL REFERENCES sessions(id),
+        requester_id TEXT NOT NULL REFERENCES users(id),
+        reason TEXT NOT NULL,
+        student_count INTEGER NOT NULL CHECK (student_count > 0),
+        required_features_json TEXT NOT NULL DEFAULT '[]',
+        status TEXT NOT NULL CHECK (status IN ('PENDING', 'NEEDS_REVISION', 'APPROVED', 'REJECTED', 'EXPIRED')),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        version INTEGER NOT NULL DEFAULT 1
+      );
+      CREATE TABLE request_events (
+        id TEXT PRIMARY KEY,
+        request_id TEXT NOT NULL REFERENCES change_requests(id) ON DELETE CASCADE,
+        actor_id TEXT NOT NULL REFERENCES users(id),
+        action TEXT NOT NULL,
+        comment TEXT,
+        created_at TEXT NOT NULL
+      );
+    `);
+
+    db.prepare("INSERT INTO users (id, name, email, password_hash, role, is_active) VALUES (?, ?, ?, ?, ?, ?)").run(
+      "u-lec-legacy",
+      "Legacy Lecturer",
+      "legacy-lec@roomshift.edu.vn",
+      hashPassword("RoomShift@2026"),
+      "LECTURER",
+      1
+    );
+    db.prepare("INSERT INTO campuses (id, name, address) VALUES (?, ?, ?)").run("c-1", "Campus 1", "Addr 1");
+    db.prepare("INSERT INTO rooms (id, code, campus_id, building, floor, capacity, features_json) VALUES (?, ?, ?, ?, ?, ?, ?)").run(
+      "r-1",
+      "A101",
+      "c-1",
+      "A",
+      "1",
+      50,
+      "[]"
+    );
+    db.prepare("INSERT INTO sessions (id, class_code, class_name, lecturer_id, current_room_id, start_time, end_time) VALUES (?, ?, ?, ?, ?, ?, ?)").run(
+      "ses-legacy",
+      "CS101",
+      "Intro CS",
+      "u-lec-legacy",
+      "r-1",
+      "2026-12-10T07:30:00+07:00",
+      "2026-12-10T09:30:00+07:00"
+    );
+    db.prepare(
+      "INSERT INTO change_requests (id, session_id, requester_id, reason, student_count, required_features_json, status, created_at, updated_at, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    ).run(
+      "req-legacy-1",
+      "ses-legacy",
+      "u-lec-legacy",
+      "Legacy request",
+      40,
+      "[]",
+      "PENDING",
+      "2026-12-01T00:00:00.000Z",
+      "2026-12-01T00:00:00.000Z",
+      1
+    );
+    db.prepare(
+      "INSERT INTO request_events (id, request_id, actor_id, action, comment, created_at) VALUES (?, ?, ?, ?, ?, ?)"
+    ).run("ev-legacy-1", "req-legacy-1", "u-lec-legacy", "CREATED", "Initial", "2026-12-01T00:00:00.000Z");
+
+    // Run initSchema migration
+    initSchema(db);
+
+    const crSql = db
+      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'change_requests'")
+      .get() as { sql: string };
+    expect(crSql.sql).toContain("'CANCELLED'");
+
+    const preservedReq = db
+      .prepare("SELECT id, status, reason FROM change_requests WHERE id = ?")
+      .get("req-legacy-1") as { id: string; status: string; reason: string } | undefined;
+    expect(preservedReq).toEqual({
+      id: "req-legacy-1",
+      status: "PENDING",
+      reason: "Legacy request",
+    });
+
+    const preservedEv = db
+      .prepare("SELECT id, request_id, action FROM request_events WHERE id = ?")
+      .get("ev-legacy-1") as { id: string; request_id: string; action: string } | undefined;
+    expect(preservedEv).toEqual({
+      id: "ev-legacy-1",
+      request_id: "req-legacy-1",
+      action: "CREATED",
+    });
+
+    // Updating to CANCELLED now succeeds
+    db.prepare("UPDATE change_requests SET status = 'CANCELLED' WHERE id = ?").run("req-legacy-1");
+    const updated = db.prepare("SELECT status FROM change_requests WHERE id = ?").get("req-legacy-1") as { status: string };
+    expect(updated.status).toBe("CANCELLED");
+  });
+
+  it("POST /api/lecturer/requests/[id]/cancel enforces auth/role (401/403), handles empty/whitespace/invalid JSON (400), and cancels (200)", async () => {
+    const db = setupSeededDb();
+    const created = createChangeRequest(db, "u-lec-1", {
+      sessionId: "ses-1",
+      reason: "Đổi phòng học",
+      studentCount: 40,
+      requiredFeatures: [],
+    });
+
+    const makeReq = (bodyText: string) =>
+      new Request(`http://localhost/api/lecturer/requests/${created.id}/cancel`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: bodyText,
+      });
+    const ctx = { params: Promise.resolve({ id: created.id }) };
+
+    // 401 when unauthenticated
+    mockSessionUser = null;
+    expect((await cancelRequestPost(makeReq("{}"), ctx)).status).toBe(401);
+
+    // 403 when non-LECTURER role
+    mockSessionUser = {
+      id: "u-stu-1",
+      name: "Student One",
+      email: "student1@roomshift.edu.vn",
+      role: "STUDENT",
+    };
+    expect((await cancelRequestPost(makeReq("{}"), ctx)).status).toBe(403);
+
+    // Authenticated as LECTURER
+    mockSessionUser = {
+      id: "u-lec-1",
+      name: "TS. Trần Minh Tuấn",
+      email: "lecturer1@roomshift.edu.vn",
+      role: "LECTURER",
+    };
+
+    // Invalid JSON -> 400
+    const badJsonRes = await cancelRequestPost(makeReq("{invalid-json"), ctx);
+    expect(badJsonRes.status).toBe(400);
+
+    // Whitespace-only body -> 200 (treated as empty {})
+    const whitespaceRes = await cancelRequestPost(makeReq("   \n\t  "), ctx);
+    expect(whitespaceRes.status).toBe(200);
+    const whitespaceData = await whitespaceRes.json();
+    expect(whitespaceData.request).toEqual({ id: created.id, status: "CANCELLED" });
+
+    // Empty body on a second request -> 200
+    const created2 = createChangeRequest(db, "u-lec-1", {
+      sessionId: "ses-3",
+      reason: "Đổi phòng buổi 3",
+      studentCount: 40,
+      requiredFeatures: [],
+    });
+    const emptyRes = await cancelRequestPost(
+      new Request(`http://localhost/api/lecturer/requests/${created2.id}/cancel`, { method: "POST" }),
+      { params: Promise.resolve({ id: created2.id }) }
+    );
+    expect(emptyRes.status).toBe(200);
+    const emptyData = await emptyRes.json();
+    expect(emptyData.request).toEqual({ id: created2.id, status: "CANCELLED" });
+  });
 });
 
 describe("Task 5: RFC 5545 .ics calendar export", () => {
@@ -596,6 +908,7 @@ describe("Task 5: RFC 5545 .ics calendar export", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toBe("text/calendar; charset=utf-8");
     expect(res.headers.get("content-disposition")).toMatch(/^attachment; filename=".*\.ics"$/);
+    expect(res.headers.get("cache-control")).toBe("no-store");
 
     const body = await res.text();
     expect(body.startsWith("BEGIN:VCALENDAR\r\n")).toBe(true);
@@ -629,6 +942,7 @@ describe("Task 5: RFC 5545 .ics calendar export", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toBe("text/calendar; charset=utf-8");
     expect(res.headers.get("content-disposition")).toMatch(/^attachment; filename=".*\.ics"$/);
+    expect(res.headers.get("cache-control")).toBe("no-store");
 
     const body = await res.text();
     expect(body.startsWith("BEGIN:VCALENDAR\r\n")).toBe(true);

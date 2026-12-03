@@ -714,6 +714,7 @@ export function CoordinatorDashboard({
                     <option value="APPROVED">Đã duyệt (APPROVED)</option>
                     <option value="REJECTED">Từ chối (REJECTED)</option>
                     <option value="EXPIRED">Hết hạn (EXPIRED)</option>
+                    <option value="CANCELLED">Đã hủy (CANCELLED)</option>
                   </select>
                 </div>
               </search>

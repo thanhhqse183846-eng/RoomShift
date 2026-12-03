@@ -20,6 +20,7 @@ import {
   Send,
   Sparkles,
   Users,
+  X,
 } from "lucide-react";
 import { AppShell, type NavItem } from "./AppShell";
 import type { AuthUser } from "./LoginView";
@@ -119,6 +120,7 @@ export function LecturerDashboard({
   const [detail, setDetail] = useState<RequestDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [cancelError, setCancelError] = useState<string | null>(null);
   const [revReason, setRevReason] = useState("");
   const [revCount, setRevCount] = useState("40");
   const [revFeatures, setRevFeatures] = useState<string[]>([]);
@@ -235,6 +237,7 @@ export function LecturerDashboard({
 
   async function openDetailDrawer(id: string) {
     setFormError(null);
+    setCancelError(null);
     setDetailLoading(true);
     try {
       const res = await fetch(`/api/lecturer/requests/${id}`);
@@ -283,30 +286,24 @@ export function LecturerDashboard({
   async function handleCancelRequest(requestId: string) {
     if (!window.confirm("Bạn có chắc muốn hủy yêu cầu đổi phòng này?")) return;
     setCancellingId(requestId);
-    setError(null);
-    setFormError(null);
+    setCancelError(null);
     try {
       const res = await fetch(`/api/lecturer/requests/${requestId}/cancel`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({}),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         const msg = data.error ?? "Không thể hủy yêu cầu";
-        setError(msg);
-        setFormError(msg);
+        setCancelError(msg);
         return;
       }
-      if (detail?.id === requestId) {
-        setDetail(null);
-      }
+      setDetail((prev) => (prev?.id === requestId ? null : prev));
       setToast("Đã hủy yêu cầu đổi phòng.");
       await loadData();
     } catch {
-      const msg = "Lỗi kết nối khi hủy yêu cầu";
-      setError(msg);
-      setFormError(msg);
+      setCancelError("Lỗi kết nối khi hủy yêu cầu");
     } finally {
       setCancellingId(null);
     }
@@ -613,6 +610,31 @@ export function LecturerDashboard({
                 })}
               </div>
             </div>
+
+            {cancelError && (
+              <div
+                role="alert"
+                className="flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-sm font-medium"
+                style={{
+                  backgroundColor: "var(--rs-rose-soft)",
+                  borderColor: "var(--rs-rose-border)",
+                  color: "var(--rs-rose)",
+                }}
+              >
+                <div className="flex items-center gap-2">
+                  <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>{cancelError}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCancelError(null)}
+                  aria-label="Đóng thông báo lỗi hủy yêu cầu"
+                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-opacity hover:opacity-80"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+            )}
 
             {filteredRequests.length === 0 ? (
               <div className="rs-card rounded-2xl border-dashed p-10 text-center text-sm" style={{ color: "var(--rs-text-muted)" }}>
@@ -955,7 +977,10 @@ export function LecturerDashboard({
       {/* Detail & Revision Drawer */}
       <SlideOverDrawer
         open={Boolean(detail) || detailLoading}
-        onClose={() => setDetail(null)}
+        onClose={() => {
+          setDetail(null);
+          setCancelError(null);
+        }}
         title={detail ? `Chi tiết yêu cầu — ${detail.class_code}` : "Đang tải chi tiết..."}
         subtitle={
           detail
@@ -966,10 +991,13 @@ export function LecturerDashboard({
         size="lg"
         footer={
           detail && (
-            <div className="flex items-center justify-end gap-2.5">
+            <div className="flex flex-wrap items-center justify-end gap-2.5">
               <button
                 type="button"
-                onClick={() => setDetail(null)}
+                onClick={() => {
+                  setDetail(null);
+                  setCancelError(null);
+                }}
                 className="min-h-11 rounded-xl border px-4 py-2 text-sm font-semibold"
                 style={{
                   backgroundColor: "var(--rs-surface-2)",
@@ -1017,6 +1045,31 @@ export function LecturerDashboard({
           </div>
         ) : (
           <div className="space-y-5">
+            {cancelError && (
+              <div
+                role="alert"
+                className="flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-sm font-medium"
+                style={{
+                  backgroundColor: "var(--rs-rose-soft)",
+                  borderColor: "var(--rs-rose-border)",
+                  color: "var(--rs-rose)",
+                }}
+              >
+                <div className="flex items-center gap-2">
+                  <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>{cancelError}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCancelError(null)}
+                  aria-label="Đóng thông báo lỗi hủy yêu cầu"
+                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-opacity hover:opacity-80"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+            )}
+
             {detail.roomChange && (
               <div
                 className="rounded-2xl border p-4"

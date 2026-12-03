@@ -42,6 +42,7 @@ export async function GET() {
       headers: {
         "Content-Type": "text/calendar; charset=utf-8",
         "Content-Disposition": 'attachment; filename="roomshift-lecturer-schedule.ics"',
+        "Cache-Control": "no-store",
       },
     });
   } catch (err) {

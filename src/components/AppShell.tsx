@@ -1,7 +1,7 @@
 "use client";
 
 import { Eye, EyeOff, KeyRound, Lock, LogOut, Menu, RefreshCw, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BrandMark } from "./BrandMark";
 import { ThemeToggle } from "./ThemeToggle";
 import type { AuthUser } from "./LoginView";
@@ -463,6 +463,36 @@ export function AppShell({
 
 type PasswordFieldKey = "current" | "new" | "confirm";
 
+const PASSWORD_FIELDS: Array<{
+  key: PasswordFieldKey;
+  id: string;
+  label: string;
+  autoComplete: string;
+  placeholder: string;
+}> = [
+  {
+    key: "current",
+    id: "cp-current-password",
+    label: "Mật khẩu hiện tại",
+    autoComplete: "current-password",
+    placeholder: "Nhập mật khẩu hiện tại",
+  },
+  {
+    key: "new",
+    id: "cp-new-password",
+    label: "Mật khẩu mới",
+    autoComplete: "new-password",
+    placeholder: "Tối thiểu 6 ký tự",
+  },
+  {
+    key: "confirm",
+    id: "cp-confirm-password",
+    label: "Xác nhận mật khẩu mới",
+    autoComplete: "new-password",
+    placeholder: "Nhập lại mật khẩu mới",
+  },
+];
+
 function ChangePasswordModal({ onClose }: { onClose: () => void }) {
   const [values, setValues] = useState<Record<PasswordFieldKey, string>>({
     current: "",
@@ -477,13 +507,15 @@ function ChangePasswordModal({ onClose }: { onClose: () => void }) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape" && !submitting) {
-        onClose();
+        onCloseRef.current();
       }
     }
     window.addEventListener("keydown", handleKeyDown);
@@ -491,37 +523,7 @@ function ChangePasswordModal({ onClose }: { onClose: () => void }) {
       document.body.style.overflow = prevOverflow;
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [onClose, submitting]);
-
-  const fields: Array<{
-    key: PasswordFieldKey;
-    id: string;
-    label: string;
-    autoComplete: string;
-    placeholder: string;
-  }> = [
-    {
-      key: "current",
-      id: "cp-current-password",
-      label: "Mật khẩu hiện tại",
-      autoComplete: "current-password",
-      placeholder: "Nhập mật khẩu hiện tại",
-    },
-    {
-      key: "new",
-      id: "cp-new-password",
-      label: "Mật khẩu mới",
-      autoComplete: "new-password",
-      placeholder: "Tối thiểu 6 ký tự",
-    },
-    {
-      key: "confirm",
-      id: "cp-confirm-password",
-      label: "Xác nhận mật khẩu mới",
-      autoComplete: "new-password",
-      placeholder: "Nhập lại mật khẩu mới",
-    },
-  ];
+  }, [submitting]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -560,7 +562,7 @@ function ChangePasswordModal({ onClose }: { onClose: () => void }) {
           confirmPassword: values.confirm,
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setError(data.error ?? "Không thể đổi mật khẩu");
         return;
@@ -640,7 +642,7 @@ function ChangePasswordModal({ onClose }: { onClose: () => void }) {
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          {fields.map((field) => {
+          {PASSWORD_FIELDS.map((field) => {
             const isVisible = visible[field.key];
             return (
               <div key={field.key}>

@@ -8,12 +8,12 @@ export type RequestStatus = z.infer<typeof RequestStatusSchema>;
 
 export const LoginInputSchema = z.object({
   email: z.string().trim().email("Email không hợp lệ"),
-  password: z.string().min(1, "Vui lòng nhập mật khẩu"),
+  password: z.string().min(1, "Vui lòng nhập mật khẩu").max(128, "Mật khẩu tối đa 128 ký tự"),
 });
 
 export const ChangePasswordInputSchema = z
   .object({
-    currentPassword: z.string().min(1, "Vui lòng nhập mật khẩu hiện tại"),
+    currentPassword: z.string().min(1, "Vui lòng nhập mật khẩu hiện tại").max(128, "Mật khẩu hiện tại tối đa 128 ký tự"),
     newPassword: z
       .string()
       .min(6, "Mật khẩu mới cần tối thiểu 6 ký tự")
