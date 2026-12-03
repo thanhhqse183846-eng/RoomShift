@@ -133,9 +133,10 @@ describe("RoomShift Backlog US-19 to US-23", () => {
     expect(detailAfter1.changes[0]?.new_room_code).toBe("201");
     expect(detailAfter1.changes[0]?.applied_at).toBeTruthy();
     expect(detailAfter1.changes[0]?.start_time).toBe("2026-12-02T07:30:00+07:00");
-    expect(detailAfter1.mapAsset?.svg_or_image_url).toBe("/maps/a1-floor2.svg");
+    expect(detailAfter1.mapAsset?.svg_or_image_url).toBe("/maps/fptu-floor-2.jpg");
 
-    // Second change: r-201 -> r-302 (B1.302 has NO map asset -> must fallback, no fake map)
+    // Second change: r-201 -> r-302 (remove Tầng 3 map asset in this test -> must fallback, no fake map)
+    db.prepare("DELETE FROM map_assets WHERE floor = 'Tầng 3'").run();
     const req2 = createChangeRequest(db, "u-lec-1", {
       sessionId: "ses-1",
       reason: "Đổi lần 2 sang phòng 50 chỗ",

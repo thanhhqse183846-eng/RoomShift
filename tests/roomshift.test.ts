@@ -194,6 +194,8 @@ describe("RoomShift Core Domain & Acceptance Criteria (AC1 - AC9)", () => {
       requiredFeatures: ["PROJECTOR"],
     });
 
+    // Simulate missing floor map for Tầng 3 to verify fallback behavior
+    db.prepare("DELETE FROM map_assets WHERE floor = 'Tầng 3'").run();
     // Approve to r-302 (no MapAsset)
     approveChangeRequest(db, "u-coord-1", String(req.id), "r-302");
 

@@ -206,6 +206,19 @@ body {
   }
 }
 
+@keyframes rs-route-flow {
+  from {
+    stroke-dashoffset: 48;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.rs-route-dash {
+  animation: rs-route-flow 1.4s linear infinite;
+}
+
 .animate-rs-fade-up {
   animation: rs-fade-up 340ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }

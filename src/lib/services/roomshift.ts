@@ -1268,7 +1268,9 @@ export function getStudentSessionDetail(db: DatabaseSync, studentId: string, ses
 
   const changes = db
     .prepare(
-      `SELECT rc.*, old_r.code as old_room_code, new_r.code as new_room_code
+      `SELECT rc.*,
+              old_r.code as old_room_code, old_r.floor as old_room_floor,
+              new_r.code as new_room_code, new_r.floor as new_room_floor
        FROM room_changes rc
        JOIN rooms old_r ON old_r.id = rc.old_room_id
        JOIN rooms new_r ON new_r.id = rc.new_room_id

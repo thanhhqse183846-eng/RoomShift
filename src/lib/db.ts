@@ -584,17 +584,49 @@ export function seedDatabase(db: DatabaseSync): void {
       "map-1",
       "c-1",
       "Tòa nhà Chính",
-      "Tầng 2",
-      "/maps/a1-floor2.svg",
-      "Từ sảnh Trống Đồng Đại học FPT TP.HCM đi thang máy hoặc thang bộ lên Tầng 2, rẽ phải vào hành lang dãy phòng 201–220."
+      "Tầng 1",
+      "/maps/fptu-floor-1.png",
+      "Từ cổng chính Tầng 1 (khu Hồ Sen / Thư viện Đại học FPT TP.HCM) đi dọc hành lang vòng quanh Hồ Sen tới dãy phòng 101–120."
     );
     insertMap.run(
       "map-2",
       "c-1",
       "Tòa nhà Chính",
-      "Tầng 1",
-      "/maps/a2-floor2.svg",
-      "Từ cổng chính Đại học FPT TP.HCM (Khu Công Nghệ Cao) đi thẳng vào sảnh Tầng 1, theo bảng chỉ dẫn tới dãy phòng 101–120."
+      "Tầng 2",
+      "/maps/fptu-floor-2.jpg",
+      "Từ sảnh thang máy / cầu thang Tầng 2 (khu DVSV 202 & Thư viện) đi dọc hành lang Nam hoặc rẽ phải khu hành lang Đông tới các phòng 201–220."
+    );
+    insertMap.run(
+      "map-3",
+      "c-1",
+      "Tòa nhà Chính",
+      "Tầng 3",
+      "/maps/fptu-floor-3.jpg",
+      "Từ thang máy / cầu thang Tầng 3 (khu LUK & Vườn mái) đi dọc hành lang Nam hoặc hành lang Đông tới dãy phòng 301–320."
+    );
+    insertMap.run(
+      "map-4",
+      "c-1",
+      "Tòa nhà Chính",
+      "Tầng 4",
+      "/maps/fptu-floor-4.jpg",
+      "Từ thang máy / cầu thang Tầng 4 (khu Hội trường A & Hội trường B) đi dọc hành lang tới dãy phòng 401–420."
+    );
+    insertMap.run(
+      "map-5",
+      "c-1",
+      "Tòa nhà Chính",
+      "Tầng 5",
+      "/maps/fptu-floor-5.jpg",
+      "Từ thang máy / cầu thang Tầng 5 (khu Vovinam & Hội trường A/B) đi về hành lang Nam hoặc Đông tới dãy phòng 501–520."
+    );
+    insertMap.run(
+      "map-6",
+      "c-1",
+      "Tòa nhà Chính",
+      "Tầng 6",
+      "/maps/fptu-floor-6.jpg",
+      "Từ thang máy / cầu thang Tầng 6 (khu Hội trường A & Vườn mái) đi dọc hành lang Nam / Tây tới dãy phòng 601–620."
     );
 
     db.exec("COMMIT");

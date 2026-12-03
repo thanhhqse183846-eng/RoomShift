@@ -13,12 +13,10 @@ import {
   Download,
   MapPin,
   RefreshCw,
-  RotateCcw,
   Sparkles,
-  ZoomIn,
-  ZoomOut,
 } from "lucide-react";
 import { AppShell, type NavItem } from "./AppShell";
+import { FptuWayfindingMap } from "./FptuWayfindingMap";
 import type { AuthUser } from "./LoginView";
 import { SlideOverDrawer } from "./SlideOverDrawer";
 import { formatDate, formatDateTime, formatTimeRange } from "@/lib/format";
@@ -54,7 +52,9 @@ interface SessionDetail extends StudentSession {
   changes: Array<{
     id: string;
     old_room_code: string;
+    old_room_floor?: string;
     new_room_code: string;
+    new_room_floor?: string;
     applied_at: string;
   }>;
   mapAsset: {
@@ -80,7 +80,6 @@ export function StudentDashboard({
 
   const [detail, setDetail] = useState<SessionDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
-  const [mapZoom, setMapZoom] = useState(1);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -123,7 +122,6 @@ export function StudentDashboard({
 
   async function openSessionDetail(sessionId: string) {
     setDetailLoading(true);
-    setMapZoom(1);
     try {
       const res = await fetch(`/api/student/sessions/${sessionId}`);
       if (!res.ok) return;
@@ -724,68 +722,27 @@ export function StudentDashboard({
               )}
             </div>
 
-            {/* Right column: Full Wayfinding Map / Fallback */}
+            {/* Right column: Real FPTU HCMC Floor Plan + Animated Wayfinding Route / Fallback */}
             <div className="lg:col-span-7">
-              <div
-                className="space-y-4 rounded-2xl border p-5"
-                style={{ backgroundColor: "var(--rs-surface)", borderColor: "var(--rs-border)" }}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
+              {detail.mapAsset ? (
+                <FptuWayfindingMap
+                  key={`${detail.id}-${detail.current_room_code}-${detail.changes[0]?.old_room_code ?? "none"}`}
+                  currentRoomCode={detail.current_room_code}
+                  currentFloor={detail.floor}
+                  currentMapUrl={detail.mapAsset.svg_or_image_url}
+                  building={detail.building}
+                  oldRoomCode={detail.changes[0]?.old_room_code ?? null}
+                  oldRoomFloor={detail.changes[0]?.old_room_floor ?? null}
+                />
+              ) : (
+                <div
+                  className="space-y-4 rounded-2xl border p-5"
+                  style={{ backgroundColor: "var(--rs-surface)", borderColor: "var(--rs-border)" }}
+                >
                   <h3 className="flex items-center gap-2 text-sm font-bold" style={{ color: "var(--rs-text)" }}>
                     <Compass className="h-4 w-4" style={{ color: "var(--rs-cyan)" }} />
                     <span>Sơ đồ chỉ đường tới phòng {detail.current_room_code}</span>
                   </h3>
-                  {detail.mapAsset && (
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => setMapZoom((z) => Math.max(1, Number((z - 0.25).toFixed(2))))}
-                        aria-label="Thu nhỏ sơ đồ"
-                        className="flex h-8 w-8 items-center justify-center rounded-lg border"
-                        style={{ backgroundColor: "var(--rs-surface-2)", borderColor: "var(--rs-border)", color: "var(--rs-text)" }}
-                      >
-                        <ZoomOut className="h-3.5 w-3.5" />
-                      </button>
-                      <span className="min-w-11 text-center font-mono text-[11px]" style={{ color: "var(--rs-text-muted)" }}>
-                        {Math.round(mapZoom * 100)}%
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setMapZoom((z) => Math.min(2, Number((z + 0.25).toFixed(2))))}
-                        aria-label="Phóng to sơ đồ"
-                        className="flex h-8 w-8 items-center justify-center rounded-lg border"
-                        style={{ backgroundColor: "var(--rs-surface-2)", borderColor: "var(--rs-border)", color: "var(--rs-text)" }}
-                      >
-                        <ZoomIn className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setMapZoom(1)}
-                        aria-label="Đặt lại tỉ lệ"
-                        className="flex h-8 w-8 items-center justify-center rounded-lg border"
-                        style={{ backgroundColor: "var(--rs-surface-2)", borderColor: "var(--rs-border)", color: "var(--rs-text)" }}
-                      >
-                        <RotateCcw className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                {detail.mapAsset ? (
-                  <div className="overflow-auto rounded-xl border bg-white p-3" style={{ borderColor: "var(--rs-border)" }}>
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={detail.mapAsset.svg_or_image_url}
-                      alt={`Sơ đồ ${detail.building} ${detail.floor} đến phòng ${detail.current_room_code}`}
-                      style={{
-                        transform: `scale(${mapZoom})`,
-                        transformOrigin: "top left",
-                        transition: "transform 200ms cubic-bezier(0.16, 1, 0.3, 1)",
-                      }}
-                      className="w-full rounded-lg"
-                    />
-                  </div>
-                ) : (
                   <div
                     className="rounded-xl border p-5 text-sm"
                     style={{
@@ -799,8 +756,8 @@ export function StudentDashboard({
                       Địa chỉ nội bộ: <strong>{detail.fallbackLocation}</strong>
                     </p>
                   </div>
-                )}
-              </div>
+                </div>
+              )}
             </div>
           </div>
         )}
