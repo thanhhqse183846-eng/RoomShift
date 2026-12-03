@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
@@ -144,7 +144,9 @@ export function CoordinatorDashboard({
   const [reassignMode, setReassignMode] = useState(false);
   const [reassignReason, setReassignReason] = useState("");
 
+  const loadVersion = useRef(0);
   const loadRequests = useCallback(async () => {
+    const version = ++loadVersion.current;
     setLoading(true);
     setError(null);
     try {
@@ -164,19 +166,21 @@ export function CoordinatorDashboard({
       const cmpData = await cmpRes.json();
       const ntfData = ntfRes.ok ? await ntfRes.json() : { notifications: [] };
       const setData = setRes.ok ? await setRes.json() : { settings: { allowReject: true } };
+      if (version !== loadVersion.current) return;
       setRequests(reqData.requests ?? []);
       setCampuses(cmpData.campuses ?? []);
       setNotifications(ntfData.notifications ?? []);
       setAllowReject(Boolean(setData.settings?.allowReject ?? true));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Đã xảy ra lỗi");
+      if (version === loadVersion.current) setError(err instanceof Error ? err.message : "Đã xảy ra lỗi");
     } finally {
-      setLoading(false);
+      if (version === loadVersion.current) setLoading(false);
     }
   }, [filterDate, filterCampus, filterStatus]);
 
   useEffect(() => {
     void loadRequests();
+    return () => { loadVersion.current += 1; };
   }, [loadRequests]);
 
   useEffect(() => {

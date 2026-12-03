@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import type { DatabaseSync } from "node:sqlite";
+import type { Database as DatabaseSync } from "../database-contract";
 import {
   ISO_DATETIME_WITH_OFFSET_REGEX,
   type CsvEntityType,

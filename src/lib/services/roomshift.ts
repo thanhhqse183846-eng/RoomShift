@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import type { DatabaseSync } from "node:sqlite";
+import type { Database as DatabaseSync } from "../database-contract";
 import { hashPassword, verifyPassword } from "../db";
 import { getFeatureLabel } from "../format";
 import type { Role } from "../schemas";
@@ -500,7 +500,7 @@ export function listCoordinatorRequests(
     params.push(filters.campusId);
   }
   if (filters.date) {
-    conditions.push("substr(s.start_time, 1, 10) = ?");
+    conditions.push("date(s.start_time, '+7 hours') = ?");
     params.push(filters.date);
   }
 
@@ -864,7 +864,7 @@ export function approveChangeRequest(
   }
 
   // Dispatch outbox outside the approval transaction so notification failures never roll back approved schedule
-  if (createdRoomChangeId) {
+  if (createdRoomChangeId || idempotentReturn) {
     processOutbox(db);
   }
 
