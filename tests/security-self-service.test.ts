@@ -3,6 +3,12 @@ import type { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { createDb, hashPassword, seedDatabase, verifyPassword } from "@/lib/db";
 import { ChangePasswordInputSchema } from "@/lib/schemas";
+import {
+  checkLoginRateLimit,
+  clearLoginFailures,
+  recordLoginFailure,
+} from "@/lib/rate-limit";
+import { POST as loginPost } from "@/app/api/auth/login/route";
 import { authenticateUser, changeUserPassword, DomainError } from "@/lib/services/roomshift";
 
 function legacySha256(password: string): string {
@@ -209,5 +215,140 @@ describe("Task 2: changeUserPassword", () => {
         confirmPassword: "SamePassword1",
       }).success
     ).toBe(false);
+  });
+});
+
+describe("Task 3: login rate limiter", () => {
+  const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
+  const openDbs: DatabaseSync[] = [];
+  const trackedKeys: string[] = [];
+  const globalForDb = globalThis as unknown as { __roomshiftDb?: DatabaseSync };
+  let previousGlobalDb: DatabaseSync | undefined;
+
+  function setupSeededDb(): DatabaseSync {
+    previousGlobalDb = globalForDb.__roomshiftDb;
+    const db = createDb(":memory:");
+    seedDatabase(db);
+    openDbs.push(db);
+    globalForDb.__roomshiftDb = db;
+    return db;
+  }
+
+  afterEach(() => {
+    while (trackedKeys.length > 0) {
+      const key = trackedKeys.pop();
+      if (key) clearLoginFailures(key);
+    }
+    if (openDbs.length > 0) {
+      globalForDb.__roomshiftDb = previousGlobalDb;
+      while (openDbs.length > 0) {
+        openDbs.pop()?.close();
+      }
+    }
+  });
+
+  it("allows 5 failures, blocks the 6th with retryAfterSeconds > 0, and resets after 15m + 1s", () => {
+    const key = "192.0.2.10:lecturer1@roomshift.edu.vn";
+    trackedKeys.push(key);
+    const t0 = 1_700_000_000_000;
+
+    expect(checkLoginRateLimit(key, t0)).toEqual({
+      allowed: true,
+      remaining: 5,
+      retryAfterSeconds: 0,
+    });
+
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      const res = recordLoginFailure(key, t0 + attempt * 100);
+      expect(res.allowed).toBe(true);
+      expect(res.remaining).toBe(5 - attempt);
+      expect(res.retryAfterSeconds).toBe(0);
+    }
+
+    const blockedCheck = checkLoginRateLimit(key, t0 + 1_000);
+    expect(blockedCheck.allowed).toBe(false);
+    expect(blockedCheck.remaining).toBe(0);
+    expect(blockedCheck.retryAfterSeconds).toBeGreaterThan(0);
+
+    const sixthFailure = recordLoginFailure(key, t0 + 1_000);
+    expect(sixthFailure.allowed).toBe(false);
+    expect(sixthFailure.remaining).toBe(0);
+    expect(sixthFailure.retryAfterSeconds).toBeGreaterThan(0);
+
+    // Still blocked 1 second before expiry
+    const beforeExpiry = checkLoginRateLimit(key, t0 + 100 + FIFTEEN_MINUTES_MS - 1_000);
+    expect(beforeExpiry.allowed).toBe(false);
+    expect(beforeExpiry.retryAfterSeconds).toBeGreaterThan(0);
+
+    // Window expires after 15m + 1s from first failure
+    const afterExpiry = checkLoginRateLimit(key, t0 + 100 + FIFTEEN_MINUTES_MS + 1_000);
+    expect(afterExpiry).toEqual({
+      allowed: true,
+      remaining: 5,
+      retryAfterSeconds: 0,
+    });
+  });
+
+  it("clearLoginFailures resets a blocked key immediately", () => {
+    const key = "192.0.2.11:student1@roomshift.edu.vn";
+    trackedKeys.push(key);
+    const t0 = 1_700_000_000_000;
+
+    for (let i = 0; i < 5; i++) {
+      recordLoginFailure(key, t0);
+    }
+    expect(checkLoginRateLimit(key, t0).allowed).toBe(false);
+
+    clearLoginFailures(key);
+
+    expect(checkLoginRateLimit(key, t0)).toEqual({
+      allowed: true,
+      remaining: 5,
+      retryAfterSeconds: 0,
+    });
+  });
+
+  it("POST /api/auth/login returns 429 with Retry-After after 5 failed attempts and clears on success", async () => {
+    setupSeededDb();
+    const ip = "203.0.113.42";
+    const email = "lecturer1@roomshift.edu.vn";
+    trackedKeys.push(`${ip}:${email}`);
+    trackedKeys.push(`${ip}:student1@roomshift.edu.vn`);
+
+    const makeLoginReq = (targetEmail: string, password: string, clientIp = ip) =>
+      new Request("http://localhost/api/auth/login", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-forwarded-for": clientIp,
+        },
+        body: JSON.stringify({ email: targetEmail, password }),
+      });
+
+    // 4 failed attempts -> 401
+    for (let i = 0; i < 4; i++) {
+      const res = await loginPost(makeLoginReq(email, "WrongPassword!"));
+      expect(res.status).toBe(401);
+    }
+
+    // Success on 5th attempt clears failure count
+    const successRes = await loginPost(makeLoginReq(email, "RoomShift@2026"));
+    expect(successRes.status).toBe(200);
+
+    // Now 5 more failures are allowed (using mixed-case email to verify normalization)
+    for (let i = 0; i < 5; i++) {
+      const res = await loginPost(makeLoginReq("Lecturer1@RoomShift.edu.vn", "WrongPassword!"));
+      expect(res.status).toBe(401);
+    }
+
+    // 6th attempt is blocked with 429 and Retry-After header (even with valid password)
+    const blockedRes = await loginPost(makeLoginReq(email, "RoomShift@2026"));
+    expect(blockedRes.status).toBe(429);
+    const retryAfter = Number(blockedRes.headers.get("Retry-After"));
+    expect(retryAfter).toBeGreaterThan(0);
+
+    // Different email from same IP is not blocked
+    const otherEmailRes = await loginPost(makeLoginReq("student1@roomshift.edu.vn", "RoomShift@2026"));
+    expect(otherEmailRes.status).toBe(200);
   });
 });
