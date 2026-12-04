@@ -19,8 +19,12 @@ it("filters coordinator sessions by the Vietnam day even when storage uses UTC",
     expect(listCoordinatorRequests(db, { date: "2026-12-02" }).map((row) => row.id)).toEqual([request.id]);
     expect(listCoordinatorRequests(db, { date: "2026-12-01" })).toEqual([]);
     approveChangeRequest(db, "u-coord-1", request.id, "r-201");
-    const lecturerMessage = getUserNotifications(db, "u-lec-1")[0].message;
-    const studentMessage = getStudentNotifications(db, "u-stu-1")[0].message;
+    const lecturerNotices = getUserNotifications(db, "u-lec-1");
+    const studentNotices = getStudentNotifications(db, "u-stu-1");
+    expect(lecturerNotices).toHaveLength(1);
+    expect(studentNotices).toHaveLength(1);
+    const lecturerMessage = lecturerNotices[0]?.message;
+    const studentMessage = studentNotices[0]?.message;
     for (const message of [lecturerMessage, studentMessage]) {
       expect(message).toContain("2026-12-02");
       expect(message).toContain("06:30");
