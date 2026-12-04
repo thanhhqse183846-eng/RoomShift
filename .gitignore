@@ -50,3 +50,5 @@ RoomShift-BE/
 superpowers/
 docs/superpowers/
 **/superpowers/plans/
+test-results/
+playwright-report/

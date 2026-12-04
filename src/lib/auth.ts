@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import type { Role } from "./schemas";
 import { RoleSchema } from "./schemas";
 import { z } from "zod";
+import { getDb } from "./db";
 
 export const SESSION_COOKIE_NAME = "roomshift_session";
 
@@ -64,7 +65,11 @@ export function verifySessionToken(token: string | undefined): SessionUser | nul
 export async function getSessionUser(): Promise<SessionUser | null> {
   const cookieStore = await cookies();
   const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
-  return verifySessionToken(token);
+  const session = verifySessionToken(token);
+  if (!session) return null;
+  const row = getDb().prepare("SELECT id, name, email, role, is_active FROM users WHERE id = ?").get(session.id);
+  const current = SessionPayloadSchema.omit({ exp: true }).safeParse(row);
+  return row?.is_active === 1 && current.success ? current.data : null;
 }
 
 export async function requireAuth(

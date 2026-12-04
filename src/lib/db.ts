@@ -3,6 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
+import type { Database } from "./database-contract";
+import { SharedSqliteDatabase } from "./shared-database";
 
 const SCRYPT_KEYLEN = 64;
 
@@ -765,11 +767,18 @@ export function createDb(dbPath?: string): DatabaseSync {
   return db;
 }
 
-const globalForDb = globalThis as unknown as { __roomshiftDb?: DatabaseSync };
+const globalForDb = globalThis as unknown as { __roomshiftDb?: Database };
 
-export function getDb(): DatabaseSync {
+export function getDb(): Database {
   if (!globalForDb.__roomshiftDb) {
-    globalForDb.__roomshiftDb = createDb();
+    if (process.env.TURSO_DATABASE_URL) {
+      globalForDb.__roomshiftDb = new SharedSqliteDatabase({ url: process.env.TURSO_DATABASE_URL, authToken: process.env.TURSO_AUTH_TOKEN });
+    } else {
+      if (process.env.VERCEL === "1" || process.env.VERCEL === "true") {
+        throw new Error("Shared database is required on Vercel; configure TURSO_DATABASE_URL before deployment");
+      }
+      globalForDb.__roomshiftDb = createDb();
+    }
   }
   return globalForDb.__roomshiftDb;
 }

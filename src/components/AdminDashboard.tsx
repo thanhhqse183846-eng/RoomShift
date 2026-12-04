@@ -1697,7 +1697,7 @@ export function AdminDashboard({
           <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
             <div className="flex items-center gap-2">
               <Settings className="h-4 w-4 text-blue-600" aria-hidden="true" />
-              <h3 className="text-base font-bold text-slate-900">Cấu hình hệ thống (US-27)</h3>
+              <h3 className="text-base font-bold text-slate-900">Cấu hình hệ thống</h3>
             </div>
 
             <form onSubmit={(e) => void handleSaveSettings(e)} className="mt-4 space-y-4">

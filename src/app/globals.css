@@ -22,7 +22,7 @@
   --rs-specular: rgba(255, 255, 255, 0.06);
   --rs-text: #f8fafc;
   --rs-text-secondary: #94a3b8;
-  --rs-text-muted: #64748b;
+  --rs-text-muted: #8492a6;
   --rs-primary: #3b82f6;
   --rs-primary-hover: #2563eb;
   --rs-primary-soft: rgba(59, 130, 246, 0.14);
@@ -59,15 +59,15 @@
   --rs-specular: rgba(255, 255, 255, 0.9);
   --rs-text: #0f172a;
   --rs-text-secondary: #475569;
-  --rs-text-muted: #64748b;
+  --rs-text-muted: #526178;
   --rs-primary: #2563eb;
   --rs-primary-hover: #1d4ed8;
   --rs-primary-soft: #eff6ff;
   --rs-primary-border: #bfdbfe;
   --rs-primary-glow: 0 8px 24px rgba(37, 99, 235, 0.18);
-  --rs-cyan: #0891b2;
+  --rs-cyan: #0e7490;
   --rs-cyan-soft: #ecfeff;
-  --rs-emerald: #059669;
+  --rs-emerald: #047857;
   --rs-emerald-soft: #ecfdf5;
   --rs-emerald-border: #a7f3d0;
   --rs-amber: #b45309;
@@ -91,8 +91,17 @@ body {
   background-color: var(--rs-bg);
   color: var(--rs-text);
   font-family: var(--font-sans);
+  line-height: 1.5;
+  text-rendering: optimizeLegibility;
   transition: background-color 240ms cubic-bezier(0.16, 1, 0.3, 1),
     color 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Keep compact labels legible without changing the dashboard layout. */
+.text-\[10px\],
+.text-\[11px\] {
+  font-size: 0.75rem;
+  line-height: 1.5;
 }
 
 /* Subtle architectural grid backdrop */
