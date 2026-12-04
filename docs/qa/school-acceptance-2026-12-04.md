@@ -11,6 +11,7 @@ Scope: existing Next.js application deployed at roomshift-blond.vercel.app. Keep
 5. Removed `(US-27)` from the system settings heading. Chromium confirmed Be Vietnam Pro loads correctly. Retained that font, both themes and layout; raised 10/11px labels to 12px and improved muted/accent text contrast.
 6. Existing signed cookies retained coordinator access after account deactivation, deletion or role revocation. Three failing tests reproduced this. Authentication now revalidates the current active account and role against shared storage on every authenticated request.
 7. Preview runtime logs reported a missing native SDK loader. Remote connections now explicitly use the official HTTP entry, while file-backed adapter tests retain the Node/native entry. This avoids a native runtime dependency for Turso.
+8. CI failed inside the Google font loader while extracting a file extension from an upstream font URL. The exact existing font families and weights are now hosted locally with their upstream OFL licenses; no Google CSS fetch is required during build.
 
 ## Verification completed before publishing
 
