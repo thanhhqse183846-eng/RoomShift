@@ -2,12 +2,12 @@
 
 # RoomShift — Hệ thống Điều phối Đổi phòng học & Chỉ đường Thông minh
 
-**Xây dựng theo quy trình Vibe Coding có kỷ luật (Human-in-the-Loop SDLC) với bộ 15 AI Skills, Google Stitch, GitHub Backlog 29 User Stories và nghiệm thu E2E trên Vercel Production.**
+**Xây dựng theo quy trình Vibe Coding có kỷ luật (Human-in-the-Loop SDLC) với bộ AI Skills, Google Stitch, GitHub Backlog 29 User Stories và nghiệm thu E2E trên Vercel Production.**
 
 [![Live Production](https://img.shields.io/badge/Live%20Demo-Vercel%20Production-000000?style=for-the-badge&logo=vercel)](https://roomshift-blond.vercel.app)
 [![SDLC](https://img.shields.io/badge/Process-7--Phase%20AI%20Skills%20SDLC-2563EB?style=for-the-badge)](#1-quy-trình-vibe-coding-có-kỷ-luật-7-giai-đoạn)
 [![Backlog](https://img.shields.io/badge/Backlog-29%2F29%20User%20Stories-7C3AED?style=for-the-badge)](#2-phân-công-thành-viên--backlog-29-user-stories)
-[![Tests](https://img.shields.io/badge/Tests-99%2F99%20Passing-16A34A?style=for-the-badge&logo=vitest)](#5-cài-đặt-local-kiểm-thử--deploy-vercel)
+[![CI](https://github.com/thanhhqse183846-eng/RoomShift/actions/workflows/ci.yml/badge.svg)](https://github.com/thanhhqse183846-eng/RoomShift/actions/workflows/ci.yml)
 
 [Quy trình 7 Phase dùng AI Skills](#1-quy-trình-vibe-coding-có-kỷ-luật-7-giai-đoạn) •
 [Phân công & Backlog 29 US](#2-phân-công-thành-viên--backlog-29-user-stories) •
@@ -18,6 +18,9 @@
 </div>
 
 ---
+
+[Quy trình Agent tự chủ với open-sdlc-skills](#autonomous-sdlc) •
+[Bằng chứng nghiệm thu theo phiên bản](#acceptance-evidence)
 
 ## 1. Quy trình Vibe Coding có kỷ luật (7 Giai đoạn)
 
@@ -127,6 +130,10 @@ Dựa trên SRS đã chốt:
 ---
 
 ### 2.2. Ma trận Product Backlog chi tiết (`US-01` → `US-29`)
+
+Trạng thái trong bảng là bản tổng hợp đã có của dự án. Khi nhận công việc,
+đối chiếu lại [GitHub Project](https://github.com/users/thanhhqse183846-eng/projects/6)
+và bằng chứng theo commit ở mục 7; không dùng bảng này để xác nhận thay đổi mới đã đạt AC.
 
 | Mã US | Epic | Nội dung User Story | Actor | MoSCoW | Sprint | Thành viên xử lý | Trạng thái |
 | :--- | :--- | :--- | :--- | :---: | :---: | :--- | :---: |
@@ -242,3 +249,100 @@ vercel --prod
 | **Điều phối viên (`COORDINATOR`)** | `coordinator1@roomshift.edu.vn` / `coordinator2@roomshift.edu.vn` | `RoomShift@2026` |
 | **Sinh viên (`STUDENT`)** | `student1@roomshift.edu.vn` | `RoomShift@2026` |
 | **Quản trị viên (`ADMIN`)** | `admin1@roomshift.edu.vn` | `RoomShift@2026` |
+
+---
+
+<a id="autonomous-sdlc"></a>
+
+## 6. Quy trình Agent tự chủ với open-sdlc-skills
+
+Khi người dùng giao quyền phát triển tự chủ, áp dụng chế độ dưới đây trên
+quy trình nền ở mục 1. Agent tự xử lý các bước kỹ thuật đã được cho phép;
+chỉ chuyển tới người dùng những trường hợp cần hỗ trợ hoặc quyết định
+nghiệp vụ quan trọng. Không yêu cầu duyệt lại các bước thông thường đã
+được ủy quyền.
+
+Agent đảm nhiệm các vai trò PM, BA, Software Architect, Frontend Developer,
+Backend Developer, QA và DevOps; áp dụng
+[open-sdlc-skills](https://github.com/FootprintAI/open-sdlc-skills)
+trong toàn bộ chu trình. Thư mục kỹ năng `open-sdlc-skills/` tại workspace
+là tooling cục bộ và được gitignore.
+
+| Giai đoạn | Công việc và điều kiện chuyển bước | Kỹ năng tương ứng |
+|---|---|---|
+| Phân tích | Đọc source, SRS, Use Case và Project; xác định phạm vi, AC, phụ thuộc và quyết định đã chốt. | `coordinator/status`, `product/define`, `architect/design` |
+| Lập kế hoạch | Chọn công việc tiếp theo theo phụ thuộc và ưu tiên trong phạm vi được giao; liên kết issue, kế hoạch và tiêu chí kiểm thử. | `pm/sprint-delivery`, `scrum/master` |
+| Triển khai | Thực sự sửa code theo kiến trúc và AC; giữ thay đổi nhỏ, có thể review; bổ sung kiểm thử phù hợp. | `engineer/implement` |
+| Kiểm thử | Tự kiểm tra sau mỗi chỉnh sửa; chạy unit, integration, typecheck, build và E2E phù hợp với phạm vi. | `qa/unit-test`, `qa/integration-test`, `qa/e2e-test` |
+| Sửa lỗi | Tái hiện và ghi nhận lỗi, sửa nguyên nhân, chạy lại kiểm thử liên quan; tiếp tục vòng sửa/kiểm tra đến khi đạt. | `qa/issue-report`, `engineer/implement` |
+| Nghiệm thu | Đối chiếu từng AC với kết quả thực thi, review và bằng chứng gắn với commit/môi trường. | `qa/verify`, `reviewer/pr` |
+| Đồng bộ GitHub | Cập nhật tiến độ thực lên issue/Project và PR; ghi rõ CI, merge, deploy và trạng thái chờ xác minh. | `pm/sprint-delivery`, `coordinator/status`, `writer/docs` |
+
+Nguyên tắc vận hành:
+
+- Tự tìm thông tin trong workspace trước; tự phân tích, trả lời các câu hỏi
+  kỹ thuật có đủ bằng chứng và trực tiếp triển khai.
+- Sau mỗi nhiệm vụ, chủ động xác định nhiệm vụ khả thi tiếp theo trong
+  phạm vi SRS và công việc đã giao.
+- Không tự thay đổi nghiệp vụ, mở rộng phạm vi hoặc tự quyết các chính
+  sách quan trọng chưa được chốt.
+- Chỉ yêu cầu người dùng hỗ trợ khi thiếu credential/quyền truy cập, gặp
+  blocker thực sự hoặc cần quyết định nghiệp vụ quan trọng.
+- Khi một việc bị chặn, ghi rõ nguyên nhân và tiếp tục những việc khả thi
+  khác; không chuyển trạng thái thành hoàn thành để bỏ qua blocker.
+- Không báo hoàn thành khi kiểm thử chưa thành công. Trạng thái Project
+  phải phản ánh bằng chứng thực tế, kể cả đang làm, lỗi và chờ xác minh.
+- Không tự thực hiện thao tác phá hủy dữ liệu hoặc ghi đè production.
+  Merge, release và deploy phải tuân thủ quyền hạn, bảo vệ nhánh và các
+  điều kiện của kỹ năng tương ứng.
+- Chỉ kết thúc phạm vi được giao khi toàn bộ Acceptance Criteria đã đạt.
+  Kết quả local, CI và xác minh sau deploy được ghi riêng theo đúng phiên bản.
+
+---
+
+<a id="acceptance-evidence"></a>
+
+## 7. Bằng chứng nghiệm thu và phạm vi xác minh
+
+Bảng dưới tổng hợp **hồ sơ đã lưu**, không thay thế trạng thái trực tiếp
+của GitHub Project hoặc xác nhận toàn bộ SRS 3.0 đã hoàn tất.
+
+| Phạm vi | Kết quả đã ghi nhận | Bằng chứng |
+|---|---|---|
+| US-05–US-10, issue #24–#29 | Đã triển khai và hợp nhất; có kiểm thử hạn 12 giờ, ownership, rút/bổ sung, lọc và claim cạnh tranh. | [Nghiệm thu 6 story](docs/qa/usecase-05-10-acceptance.md) |
+| Next.js — đợt sửa tính nhất quán dữ liệu ngày 04/12/2026 | CI đạt 98/98 tests, typecheck, build và 3/3 luồng Chromium trên code head `0e62e31`. | [CI được ghi trong hồ sơ](https://github.com/thanhhqse183846-eng/RoomShift/actions/runs/47251951559) |
+| Bản Vercel được nghiệm thu trong cùng đợt | 3 luồng Chromium đạt; claim và duyệt cạnh tranh cho một kết quả thành công; các lần đọc độc lập thấy cùng dữ liệu. | [Báo cáo và ảnh](docs/qa/school-acceptance-2026-12-04.md), [kết quả máy đọc được](docs/qa/evidence/2026-12-04/results.json) |
+
+SRS 3.0 còn mô tả hệ thống tách
+[RoomShift-FE](https://github.com/thanhhqse183846-eng/RoomShift-FE) và
+[RoomShift-BE](https://github.com/thanhhqse183846-eng/RoomShift-BE).
+Đó là hai repository độc lập với kiến trúc Vite/Spring Boot/PostgreSQL;
+kết quả kiểm thử Next.js trong repo này không xác nhận thay cho chúng.
+Xem [ADR tách hệ thống](docs/architecture/adr-001-enterprise-split.md) và
+[RTM 3.0 theo phiên bản](docs/qa/rtm-3.0.md).
+
+## 8. Cấu hình database dùng chung và triển khai
+
+| Biến | Mục đích |
+|---|---|
+| `ROOMSHIFT_SESSION_SECRET` | Khóa riêng để ký session cookie; dùng giá trị ngẫu nhiên mạnh, ít nhất 32 ký tự cho production. |
+| `ROOMSHIFT_DB_PATH` | Tùy chọn đường dẫn SQLite cục bộ; cũng được dùng để tách database kiểm thử. |
+| `TURSO_DATABASE_URL` | Địa chỉ database dùng chung cho Vercel. |
+| `TURSO_AUTH_TOKEN` | Credential truy cập Turso; lưu trong môi trường triển khai, không commit. |
+
+**Vercel cần database dùng chung.** Runtime hiện từ chối khởi động database
+nếu thiếu `TURSO_DATABASE_URL` trên Vercel; không dùng SQLite `/tmp` làm
+kho dữ liệu chung giữa các Function.
+
+Khởi tạo schema/database mới theo
+[hướng dẫn triển khai](docs/DEPLOY_VERCEL.md) và
+[ADR-003](docs/architecture/adr-003-shared-sqlite-vercel.md).
+Database dùng chung được bootstrap rõ ràng một lần; runtime không seed lại.
+Không reset dữ liệu hoặc chạy bootstrap như một bước redeploy thông thường.
+
+Có thể cấu hình Git Integration hoặc chạy
+[workflow deploy thủ công](.github/workflows/vercel-deploy.yml).
+Workflow cần các GitHub Actions secrets: `VERCEL_TOKEN`,
+`VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`, cùng cấu hình runtime trên Vercel.
+Theo hồ sơ ngày 04/12/2026, Git Integration của project đang dùng chưa kết
+nối quyền repository; không mặc định coi push GitHub là đã deploy.
