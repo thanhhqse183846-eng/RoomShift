@@ -6,6 +6,7 @@ import { LoginView, DEMO_ACCOUNTS } from "@/components/LoginView";
 import {
   AdminDashboard,
   fetchAdminDashboardData,
+  resolveRoomStatus,
   toIsoTimestamp,
 } from "@/components/AdminDashboard";
 import { CreateMaintenanceSchema, ISO_DATETIME_WITH_OFFSET_REGEX } from "@/lib/admin-schemas";
@@ -20,13 +21,30 @@ describe("Admin UI (Task 6)", () => {
     expect(html).toContain("lecturer1@roomshift.edu.vn");
   });
 
-  it("AdminDashboard renders all 4 control center tabs", () => {
+  it("AdminDashboard renders all 4 control center tabs without audit logs or US numbers", () => {
     const html = renderToStaticMarkup(React.createElement(AdminDashboard));
     expect(html).toContain("Bảng điều khiển Quản trị viên");
     expect(html).toContain("Cơ sở &amp; Phòng");
     expect(html).toContain("Học vụ &amp; Import");
     expect(html).toContain("Người dùng &amp; Cấu hình");
-    expect(html).toContain("Thống kê &amp; Nhật ký");
+    expect(html).toContain("Thống kê &amp; Thông báo");
+    expect(html).not.toContain("Nhật ký kiểm toán");
+    expect(html).not.toContain("Audit Logs");
+    expect(html).not.toMatch(/US-\d+/);
+  });
+
+  it("resolveRoomStatus marks active rooms with scheduled maintenance as Đang bảo trì", () => {
+    const maintenanceRoomIds = new Set(["r-101"]);
+
+    expect(resolveRoomStatus({ id: "r-101", is_active: 1 }, maintenanceRoomIds).label).toBe(
+      "Đang bảo trì"
+    );
+    expect(resolveRoomStatus({ id: "r-102", is_active: 1 }, maintenanceRoomIds).label).toBe(
+      "Đang hoạt động"
+    );
+    expect(resolveRoomStatus({ id: "r-101", is_active: 0 }, maintenanceRoomIds).label).toBe(
+      "Ngừng hoạt động"
+    );
   });
 
   it("toIsoTimestamp converts datetime-local input to ISO-8601 UTC string accepted by CreateMaintenanceSchema", () => {
@@ -62,7 +80,7 @@ describe("Admin UI (Task 6)", () => {
 
     const promise = fetchAdminDashboardData(mockFetch);
 
-    // All 8 requests must be dispatched synchronously via Promise.all before any resolves
+    // All 7 requests must be dispatched synchronously via Promise.all before any resolves
     expect(requestedUrls).toEqual([
       "/api/admin/infrastructure",
       "/api/admin/maintenance",
@@ -70,7 +88,6 @@ describe("Admin UI (Task 6)", () => {
       "/api/admin/users",
       "/api/admin/settings",
       "/api/admin/analytics",
-      "/api/admin/audit-logs",
       "/api/admin/outbox",
     ]);
 
@@ -81,7 +98,6 @@ describe("Admin UI (Task 6)", () => {
       { users: [] },
       { settings: { allowReject: false, minLeadHours: 2, rankingWeights: { capacityFit: 50, sameBuilding: 30, featureMatch: 20 } } },
       { summary: { totalRequests: 0, byStatus: { PENDING: 0, NEEDS_REVISION: 0, APPROVED: 0 }, avgProcessingMinutes: 0, topRooms: [] } },
-      { auditLogs: [] },
       { jobs: [] },
     ];
 

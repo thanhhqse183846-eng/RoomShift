@@ -903,7 +903,7 @@ export function LecturerDashboard({
                 </p>
                 {minLeadHours > 0 && (
                   <p className="mt-3 rounded-xl border px-3 py-2 text-xs font-medium" style={{ backgroundColor: "var(--rs-cyan-soft)", borderColor: "var(--rs-border)", color: "var(--rs-cyan)" }}>
-                    Lưu ý chính sách (US-05): chỉ gửi được cho buổi chưa diễn ra và trước giờ học tối thiểu{" "}
+                    Lưu ý chính sách: chỉ gửi được cho buổi chưa diễn ra và trước giờ học tối thiểu{" "}
                     <strong>{minLeadHours} giờ</strong>.
                   </p>
                 )}

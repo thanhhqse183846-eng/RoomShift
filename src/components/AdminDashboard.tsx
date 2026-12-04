@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   BarChart3,
@@ -167,18 +167,6 @@ export interface AnalyticsSummaryState {
   }>;
 }
 
-export interface AuditLogItem {
-  id: string;
-  actor_id: string;
-  actor_name: string;
-  actor_email: string;
-  action: string;
-  target_type: string;
-  target_id: string;
-  detail_json: string;
-  created_at: string;
-}
-
 export interface OutboxJobItem {
   id: string;
   room_change_id: string;
@@ -226,8 +214,29 @@ export interface AdminDashboardDatasets {
   users: AdminUserItem[];
   settings: SystemSettingsState;
   analytics: AnalyticsSummaryState;
-  auditLogs: AuditLogItem[];
   outboxJobs: OutboxJobItem[];
+}
+
+export function resolveRoomStatus(
+  room: Pick<RoomItem, "id" | "is_active">,
+  maintenanceRoomIds: ReadonlySet<string>
+): { label: "Đang hoạt động" | "Đang bảo trì" | "Ngừng hoạt động"; badgeClass: string } {
+  if (room.is_active !== 1) {
+    return {
+      label: "Ngừng hoạt động",
+      badgeClass: "border-slate-300 bg-slate-100 text-slate-700",
+    };
+  }
+  if (maintenanceRoomIds.has(room.id)) {
+    return {
+      label: "Đang bảo trì",
+      badgeClass: "border-amber-300 bg-amber-50 text-amber-900",
+    };
+  }
+  return {
+    label: "Đang hoạt động",
+    badgeClass: "border-emerald-300 bg-emerald-50 text-emerald-900",
+  };
 }
 
 const DEFAULT_SETTINGS: SystemSettingsState = {
@@ -251,7 +260,7 @@ const ADMIN_TABS: Array<{ key: AdminTabKey; label: string; Icon: typeof Building
   { key: "infrastructure", label: "Cơ sở & Phòng", Icon: Building2 },
   { key: "academics", label: "Học vụ & Import", Icon: FileSpreadsheet },
   { key: "users", label: "Người dùng & Cấu hình", Icon: Users },
-  { key: "analytics", label: "Thống kê & Nhật ký", Icon: BarChart3 },
+  { key: "analytics", label: "Thống kê & Thông báo", Icon: BarChart3 },
 ];
 
 const ROLE_OPTIONS: Array<{ value: Role; label: string }> = [
@@ -285,7 +294,6 @@ export async function fetchAdminDashboardData(
     fetchImpl("/api/admin/users"),
     fetchImpl("/api/admin/settings"),
     fetchImpl("/api/admin/analytics"),
-    fetchImpl("/api/admin/audit-logs"),
     fetchImpl("/api/admin/outbox"),
   ]);
 
@@ -300,7 +308,6 @@ export async function fetchAdminDashboardData(
     usersData,
     settingsData,
     analyticsData,
-    auditData,
     outboxData,
   ] = await Promise.all(responses.map((res) => res.json()));
 
@@ -322,7 +329,6 @@ export async function fetchAdminDashboardData(
     users: usersData.users ?? [],
     settings: settingsData.settings ?? DEFAULT_SETTINGS,
     analytics: analyticsData.summary ?? DEFAULT_ANALYTICS,
-    auditLogs: auditData.auditLogs ?? [],
     outboxJobs: outboxData.jobs ?? [],
   };
 }
@@ -372,8 +378,12 @@ export function AdminDashboard({
   const [users, setUsers] = useState<AdminUserItem[]>([]);
   const [settings, setSettings] = useState<SystemSettingsState>(DEFAULT_SETTINGS);
   const [analytics, setAnalytics] = useState<AnalyticsSummaryState>(DEFAULT_ANALYTICS);
-  const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
   const [outboxJobs, setOutboxJobs] = useState<OutboxJobItem[]>([]);
+
+  const maintenanceRoomIds = useMemo(
+    () => new Set(maintenance.map((m) => m.room_id)),
+    [maintenance]
+  );
 
   // Infrastructure create forms
   const [campusName, setCampusName] = useState("");
@@ -437,7 +447,6 @@ export function AdminDashboard({
       setUsers(data.users);
       setSettings(data.settings);
       setAnalytics(data.analytics);
-      setAuditLogs(data.auditLogs);
       setOutboxJobs(data.outboxJobs);
 
       const firstCampusId = data.infrastructure.campuses[0]?.id ?? "";
@@ -975,6 +984,7 @@ export function AdminDashboard({
                 <tbody className="divide-y divide-slate-100">
                   {rooms.map((r) => {
                     const active = r.is_active === 1;
+                    const roomStatus = resolveRoomStatus(r, maintenanceRoomIds);
                     return (
                       <tr key={r.id}>
                         <td className="py-2.5 pr-3 font-semibold text-slate-900">{r.code}</td>
@@ -1001,13 +1011,9 @@ export function AdminDashboard({
                         </td>
                         <td className="py-2.5 pr-3">
                           <span
-                            className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
-                              active
-                                ? "border-emerald-300 bg-emerald-50 text-emerald-900"
-                                : "border-slate-300 bg-slate-100 text-slate-700"
-                            }`}
+                            className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-semibold ${roomStatus.badgeClass}`}
                           >
-                            {active ? "Đang hoạt động" : "Ngừng hoạt động"}
+                            {roomStatus.label}
                           </span>
                         </td>
                         <td className="py-2.5 text-right">
@@ -1112,7 +1118,7 @@ export function AdminDashboard({
           <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
             <div className="flex items-center gap-2">
               <Wrench className="h-4 w-4 text-amber-600" aria-hidden="true" />
-              <h3 className="text-base font-bold text-slate-900">Lịch bảo trì phòng học (US-23)</h3>
+              <h3 className="text-base font-bold text-slate-900">Lịch bảo trì phòng học</h3>
             </div>
 
             {conflictingSessions.length > 0 && (
@@ -1444,7 +1450,7 @@ export function AdminDashboard({
           <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
             <div className="flex items-center gap-2">
               <Upload className="h-4 w-4 text-blue-600" aria-hidden="true" />
-              <h3 className="text-base font-bold text-slate-900">Nhập dữ liệu CSV (US-25)</h3>
+              <h3 className="text-base font-bold text-slate-900">Nhập dữ liệu CSV</h3>
             </div>
             <p className="mt-1 text-xs text-slate-600">
               {csvEntityType === "rooms"
@@ -1570,7 +1576,7 @@ export function AdminDashboard({
       {activeTab === "users" && (
         <div className="space-y-6">
           <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-            <h3 className="text-base font-bold text-slate-900">Quản lý người dùng (US-26)</h3>
+            <h3 className="text-base font-bold text-slate-900">Quản lý người dùng</h3>
 
             <form
               onSubmit={(e) => void handleCreateUser(e)}
@@ -1821,7 +1827,7 @@ export function AdminDashboard({
         <div className="space-y-6">
           <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h3 className="text-base font-bold text-slate-900">Thống kê vận hành (US-28)</h3>
+              <h3 className="text-base font-bold text-slate-900">Thống kê vận hành</h3>
               <a
                 href="/api/admin/analytics?format=csv"
                 download="roomshift-analytics.csv"
@@ -1935,51 +1941,6 @@ export function AdminDashboard({
                         </td>
                         <td className="py-2 pr-3 text-slate-700">{job.attempts}</td>
                         <td className="py-2 text-rose-700">{job.last_error ?? "—"}</td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </section>
-
-          <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-            <h3 className="text-base font-bold text-slate-900">Nhật ký kiểm toán (Audit Logs - {auditLogs.length})</h3>
-            <div className="mt-3 max-h-80 overflow-auto">
-              <table className="w-full border-collapse text-left text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 text-slate-500">
-                    <th className="py-2 pr-3 font-semibold">Thời gian</th>
-                    <th className="py-2 pr-3 font-semibold">Người thực hiện</th>
-                    <th className="py-2 pr-3 font-semibold">Hành động</th>
-                    <th className="py-2 pr-3 font-semibold">Đối tượng</th>
-                    <th className="py-2 font-semibold">Chi tiết</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {auditLogs.length === 0 ? (
-                    <tr>
-                      <td colSpan={5} className="py-3 text-slate-500">
-                        Chưa có nhật ký kiểm toán nào.
-                      </td>
-                    </tr>
-                  ) : (
-                    auditLogs.map((log) => (
-                      <tr key={log.id}>
-                        <td className="py-2 pr-3 whitespace-nowrap text-slate-600">
-                          {formatDate(log.created_at)} {log.created_at.slice(11, 19)}
-                        </td>
-                        <td className="py-2 pr-3 text-slate-800">
-                          <div className="font-semibold">{log.actor_name}</div>
-                          <div className="text-[11px] text-slate-500">{log.actor_email}</div>
-                        </td>
-                        <td className="py-2 pr-3 font-mono text-[11px] font-semibold text-blue-700">
-                          {log.action}
-                        </td>
-                        <td className="py-2 pr-3 text-slate-700">
-                          {log.target_type}:{log.target_id}
-                        </td>
-                        <td className="py-2 font-mono text-[11px] text-slate-600">{log.detail_json}</td>
                       </tr>
                     ))
                   )}

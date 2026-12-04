@@ -1209,7 +1209,7 @@ export function CoordinatorDashboard({
                       }}
                     >
                       <Repeat className="h-3.5 w-3.5" />
-                      <span>Đổi lại phòng khác sau duyệt (US-17)</span>
+                      <span>Đổi lại phòng khác sau duyệt</span>
                     </button>
                   )}
 
@@ -1422,7 +1422,7 @@ export function CoordinatorDashboard({
                   style={{ borderColor: "var(--rs-border)", color: "var(--rs-text-muted)" }}
                 >
                   {activeReq.status === "APPROVED"
-                    ? "Buổi học đã được duyệt. Nhấn “Đổi lại phòng khác sau duyệt (US-17)” ở cột trái nếu cần điều chuyển sang phòng khác."
+                    ? "Buổi học đã được duyệt. Nhấn “Đổi lại phòng khác sau duyệt” ở cột trái nếu cần điều chuyển sang phòng khác."
                     : `Yêu cầu đang ở trạng thái ${activeReq.status} — chỉ tra cứu & duyệt phòng khi trạng thái là PENDING.`}
                 </div>
               ) : roomsLoading ? (
