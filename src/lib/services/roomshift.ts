@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import type { Database as DatabaseSync } from "../database-contract";
 import { hashPassword, verifyPassword } from "../db";
-import { getFeatureLabel } from "../format";
+import { formatDate, formatTimeRange, getFeatureLabel } from "../format";
 import type { Role } from "../schemas";
 
 export class DomainError extends Error {
@@ -213,7 +213,7 @@ export function createChangeRequest(
       requestId: reqId,
       eventType: "REQUEST_SUBMITTED",
       title: `[${session.class_code}] Yêu cầu đổi phòng mới`,
-      message: `${session.lecturer_name} gửi yêu cầu đổi phòng ${session.room_code} ngày ${session.start_time.slice(0, 10)} (${session.start_time.slice(11, 16)}–${session.end_time.slice(11, 16)}).`,
+      message: `${session.lecturer_name} gửi yêu cầu đổi phòng ${session.room_code} ngày ${formatDate(session.start_time)} (${formatTimeRange(session.start_time, session.end_time)}).`,
       createdAt: ts,
     });
 
@@ -848,7 +848,7 @@ export function approveChangeRequest(
         requestId,
         eventType: "REQUEST_APPROVED",
         title: `[${reqRow.class_code}] Yêu cầu đổi phòng đã được duyệt`,
-        message: `Buổi học lớp ${reqRow.class_code} ngày ${reqRow.start_time.slice(0, 10)} (${reqRow.start_time.slice(11, 16)}–${reqRow.end_time.slice(11, 16)}) đã được duyệt đổi từ ${reqRow.old_room_code} sang ${targetRoom.code}.`,
+        message: `Buổi học lớp ${reqRow.class_code} ngày ${formatDate(reqRow.start_time)} (${formatTimeRange(reqRow.start_time, reqRow.end_time)}) đã được duyệt đổi từ ${reqRow.old_room_code} sang ${targetRoom.code}.`,
         createdAt: ts,
       });
 
@@ -1188,8 +1188,8 @@ export function processOutbox(
         .prepare("SELECT student_id FROM enrollments WHERE class_id = ?")
         .all(rc.class_id) as Array<{ student_id: string }>;
 
-      const dateStr = rc.start_time.slice(0, 10);
-      const timeRange = `${rc.start_time.slice(11, 16)} - ${rc.end_time.slice(11, 16)}`;
+      const dateStr = formatDate(rc.start_time);
+      const timeRange = formatTimeRange(rc.start_time, rc.end_time);
       const title = `[${rc.class_code}] Đổi phòng học: ${rc.old_room_code} → ${rc.new_room_code}`;
       const message = `Lớp ${rc.class_code} ngày ${dateStr} (${timeRange}) đổi từ phòng ${rc.old_room_code} sang phòng ${rc.new_room_code}.`;
       const ts = nowIso();
@@ -1645,7 +1645,7 @@ export function setRoomActive(
     if (futureSessions.length > 0) {
       const sample = futureSessions
         .slice(0, 3)
-        .map((s) => `${s.class_code} (${s.start_time.slice(0, 10)} ${s.start_time.slice(11, 16)}–${s.end_time.slice(11, 16)})`)
+        .map((s) => `${s.class_code} (${formatDate(s.start_time)} ${formatTimeRange(s.start_time, s.end_time)})`)
         .join(", ");
       throw new DomainError(
         409,
@@ -1668,7 +1668,7 @@ export function setRoomActive(
     if (futureChanges.length > 0) {
       const sample = futureChanges
         .slice(0, 3)
-        .map((rc) => `${rc.class_code} (${rc.start_time.slice(0, 10)} ${rc.start_time.slice(11, 16)}–${rc.end_time.slice(11, 16)})`)
+        .map((rc) => `${rc.class_code} (${formatDate(rc.start_time)} ${formatTimeRange(rc.start_time, rc.end_time)})`)
         .join(", ");
       throw new DomainError(
         409,
@@ -1941,7 +1941,7 @@ export function expireOverdueRequests(
         requestId: row.id,
         eventType: "REQUEST_EXPIRED",
         title: `[${row.class_code}] Yêu cầu đổi phòng đã hết hạn`,
-        message: `Yêu cầu đổi phòng lớp ${row.class_code} ngày ${row.start_time.slice(0, 10)} (${row.start_time.slice(11, 16)}–${row.end_time.slice(11, 16)}) đã tự động chuyển sang trạng thái Hết hạn (EXPIRED) do buổi học đã qua.`,
+        message: `Yêu cầu đổi phòng lớp ${row.class_code} ngày ${formatDate(row.start_time)} (${formatTimeRange(row.start_time, row.end_time)}) đã tự động chuyển sang trạng thái Hết hạn (EXPIRED) do buổi học đã qua.`,
         createdAt: ts,
       });
     }
@@ -2145,7 +2145,7 @@ export function reassignApprovedRequest(
       requestId,
       eventType: "ROOM_REASSIGNED",
       title: `[${reqRow.class_code}] Cập nhật đổi lại phòng học: ${reqRow.old_room_code} → ${targetRoom.code}`,
-      message: `Điều phối viên đã cập nhật lại phòng buổi học lớp ${reqRow.class_code} ngày ${reqRow.start_time.slice(0, 10)} (${reqRow.start_time.slice(11, 16)}–${reqRow.end_time.slice(11, 16)}) từ ${reqRow.old_room_code} sang ${targetRoom.code}.`,
+      message: `Điều phối viên đã cập nhật lại phòng buổi học lớp ${reqRow.class_code} ngày ${formatDate(reqRow.start_time)} (${formatTimeRange(reqRow.start_time, reqRow.end_time)}) từ ${reqRow.old_room_code} sang ${targetRoom.code}.`,
       createdAt: ts,
     });
 

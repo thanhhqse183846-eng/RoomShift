@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { formatDate, formatDateTime, formatTimeRange } from "@/lib/format";
 import { createDb, seedDatabase } from "@/lib/db";
-import { createChangeRequest, listCoordinatorRequests } from "@/lib/services/roomshift";
+import { approveChangeRequest, createChangeRequest, getStudentNotifications, getUserNotifications, listCoordinatorRequests } from "@/lib/services/roomshift";
 
 it("displays the same Vietnam date/time for equivalent UTC and offset timestamps", () => {
   expect(formatDateTime("2026-12-03T19:44:00Z")).toBe("2026-12-04 02:44");
@@ -18,5 +18,13 @@ it("filters coordinator sessions by the Vietnam day even when storage uses UTC",
     const request = createChangeRequest(db, "u-lec-1", { sessionId: "ses-1", reason: "QA timezone filter", studentCount: 30, requiredFeatures: [] });
     expect(listCoordinatorRequests(db, { date: "2026-12-02" }).map((row) => row.id)).toEqual([request.id]);
     expect(listCoordinatorRequests(db, { date: "2026-12-01" })).toEqual([]);
+    approveChangeRequest(db, "u-coord-1", request.id, "r-201");
+    const lecturerMessage = getUserNotifications(db, "u-lec-1")[0].message;
+    const studentMessage = getStudentNotifications(db, "u-stu-1")[0].message;
+    for (const message of [lecturerMessage, studentMessage]) {
+      expect(message).toContain("2026-12-02");
+      expect(message).toContain("06:30");
+      expect(message).toContain("08:30");
+    }
   } finally { db.close(); }
 });
