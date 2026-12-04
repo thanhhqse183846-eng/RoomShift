@@ -21,7 +21,7 @@
 
 ## 1. Quy trình Vibe Coding có kỷ luật (7 Giai đoạn)
 
-Thay vì "prompt đại rồi sửa chắp vá", nhóm vận hành **RoomShift** theo quy trình **Human-in-the-Loop SDLC gồm 7 giai đoạn**, kết hợp bộ **AI Skills** (`Superpowers`, `Ponytail`, `UI UX Pro Max`) cùng các công cụ thực tế (**Google Stitch**, **GitHub CLI `gh`**, **Vitest**, **Playwright**, **Vercel**).
+Thay vì "prompt đại rồi sửa chắp vá", nhóm vận hành **RoomShift** theo quy trình **Human-in-the-Loop SDLC gồm 7 giai đoạn**, kết hợp gói **[AI Skills (`skills/`)](./skills/README.md)** ([`brainstorming`](./skills/brainstorming/SKILL.md), [`ui-ux-pro-max`](./skills/ui-ux-pro-max/SKILL.md), [`writing-plans`](./skills/writing-plans/SKILL.md), [`ponytail`](./skills/ponytail/SKILL.md)) cùng các công cụ thực tế (**Google Stitch**, **GitHub CLI `gh`**, **Vitest**, **Playwright**, **Vercel**).
 
 ### 5 Nguyên tắc kỷ luật bắt buộc (Mandatory Rules)
 
@@ -195,6 +195,7 @@ RoomShift/
 ├── tests/                    # 14 bộ kiểm thử Vitest (99 unit & integration tests)
 ├── e2e/                      # Kiểm thử E2E trình duyệt thật bằng Playwright
 ├── scripts/                  # Bootstrap Turso DB & script đồng bộ Backlog lên GitHub Project
+├── skills/                   # Gói AI Skills (brainstorming, ui-ux-pro-max, writing-plans, ponytail)
 └── docs/
     ├── product/              # SRS 1.0 / 3.0, phân tích & backlog 29 US (usecase_2)
     ├── architecture/         # Thiết kế hệ thống, API Contract, ADR-001..003, kế hoạch migration
