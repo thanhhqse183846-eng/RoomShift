@@ -1,0 +1,49 @@
+{
+  "date": "2026-12-04",
+  "production_url": "https://roomshift-blond.vercel.app",
+  "code_head": "0e62e312a6cc6d5829fbab62a3772ded55b7af1b",
+  "pull_request": "https://github.com/thanhhqse183846-eng/RoomShift/pull/51",
+  "ci_url": "https://github.com/thanhhqse183846-eng/RoomShift/actions/runs/47251951559",
+  "ci_tests_passed": 98,
+  "ci_browser_flows_passed": 3,
+  "production_browser_flows_passed": 3,
+  "production_browser_duration": "1.5m",
+  "deployment_id": "dpl_4GFgt6mrUWx6r3HSqdPirpGfrvuy",
+  "shared_storage": "Turso SQLite / Starter $0 per month / schema v1",
+  "independent_read_samples": 12,
+  "distinct_request_snapshots": 1,
+  "concurrent_claim_statuses": [
+    200,
+    409
+  ],
+  "concurrent_overlap_approval_statuses": [
+    409,
+    200
+  ],
+  "overlap_target_room": "r-101",
+  "concurrency_requests": [
+    "req-a1c2430d",
+    "req-7dd9a96d"
+  ],
+  "synthetic_pending_request_cleanup": "req-a1c2430d cancelled via owned lecturer endpoint; audit retained",
+  "approved_rejected_test_records": "retained as synthetic demo audit history; no bulk deletion or timetable reset",
+  "admin_heading_verified": "Cấu hình hệ thống",
+  "font_verified": "Original Be Vietnam Pro and JetBrains Mono loaded locally; small labels measured 12px",
+  "contrast_ratios": {
+    "dark_muted": 5.43,
+    "light_muted": 5.74,
+    "light_cyan": 5.15,
+    "light_emerald": 5.21
+  },
+  "screenshots": [
+    "admin-settings.png",
+    "coordinator-approved.png",
+    "coordinator-selected-room.png",
+    "lecturer-reloaded-schedule.png",
+    "lecturer-submitted.png",
+    "queue-filter-order.png",
+    "rejection-reloaded.png",
+    "student-inbox.png"
+  ],
+  "limitation": "Prior isolated ephemeral SQLite databases have no guaranteed consolidated recovery source. No institutional production-data migration claimed."
+}
